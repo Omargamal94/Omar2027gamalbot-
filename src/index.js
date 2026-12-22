@@ -47,7 +47,7 @@ export default {
     try {
       const update = await request.json();
 
-      // التعامل مع ضغط الأزرار
+      // التعامل مع الأزرار
       if (update.callback_query) {
         const q = update.callback_query;
         const chatId = q.message?.chat?.id;
@@ -58,7 +58,17 @@ export default {
 
         if (!chatId) return new Response("OK");
 
-        if (q.data === "script") {
+        if (q.data === "production") {
+          await telegram(env, "sendMessage", {
+            chat_id: chatId,
+            text:
+              "🎬 ابعت فكرة الفيديو أو السكريبت الذي تريد تحويله إلى خطة إنتاج مشهدًا بمشهد.",
+            reply_markup: {
+              force_reply: true,
+              selective: true
+            }
+          });
+        } else if (q.data === "script") {
           await telegram(env, "sendMessage", {
             chat_id: chatId,
             text: "✍️ ابعت فكرة الفيديو أو الموضوع اللي عايز تحوله لسكريبت.",
@@ -70,7 +80,7 @@ export default {
         } else {
           const messages = {
             images: "🎨 خدمة توليد الصور قيد التجهيز.",
-            videos: "🎬 خدمة توليد الفيديو قيد التجهيز.",
+            videos: "🎬 خدمة توليد الفيديو الفعلي قيد التجهيز.",
             voice: "🎙️ خدمة الصوت قيد التجهيز.",
             clone: "🧑‍💻 خدمة استنساخ الصوت قيد التجهيز.",
             studio: "🎞️ الاستوديو الكامل قيد التطوير."
@@ -115,6 +125,9 @@ export default {
               ],
               [
                 { text: "✍️ كتابة سكريبت", callback_data: "script" },
+                { text: "🎬 إنتاج فيديو", callback_data: "production" }
+              ],
+              [
                 { text: "🎞️ الاستوديو", callback_data: "studio" }
               ]
             ]
@@ -124,9 +137,26 @@ export default {
         return new Response("OK");
       }
 
-      // أمر كتابة السكريبت مباشرة
+      // أمر إنتاج الفيديو
+      if (input.startsWith("/produce")) {
+        const prompt = input.slice("/produce".length).trim();
+
+        if (!prompt) {
+          await sendMessage(
+            env,
+            chatId,
+            "اكتب /produce وبعدها فكرة الفيديو أو الصق السكريبت."
+          );
+          return new Response("OK");
+        }
+
+        await generateProduction(env, chatId, prompt);
+        return new Response("OK");
+      }
+
+      // أمر كتابة السكريبت
       if (input.startsWith("/script")) {
-        const prompt = input.replace(/^\/script\s*/, "");
+        const prompt = input.slice("/script".length).trim();
 
         if (!prompt) {
           await sendMessage(
@@ -141,8 +171,13 @@ export default {
         return new Response("OK");
       }
 
-      // استقبال فكرة الفيديو كرد على رسالة البوت
+      // استقبال الرد على رسائل البوت
       const replyText = message.reply_to_message?.text || "";
+
+      if (replyText.includes("خطة إنتاج مشهدًا بمشهد")) {
+        await generateProduction(env, chatId, input);
+        return new Response("OK");
+      }
 
       if (
         replyText.includes("ابعت فكرة الفيديو") ||
@@ -155,7 +190,10 @@ export default {
       await sendMessage(
         env,
         chatId,
-        "أهلاً بك في Creator X 🚀\nاكتب /start لعرض الخدمات أو /script ثم فكرة الفيديو."
+        "أهلاً بك في Creator X 🚀\n\n" +
+        "اكتب /start لعرض الخدمات.\n" +
+        "اكتب /script لكتابة سكريبت.\n" +
+        "اكتب /produce لإعداد خطة إنتاج الفيديو."
       );
 
       return new Response("OK");
@@ -172,7 +210,7 @@ export default {
   }
 };
 
-// توليد السكريبت بالذكاء الاصطناعي
+// توليد السكريبت
 async function generateScript(env, chatId, prompt) {
   await sendMessage(
     env,
@@ -208,7 +246,6 @@ async function generateScript(env, chatId, prompt) {
       }
     });
 
-    // قراءة صيغة استجابة Qwen الصحيحة
     const answer =
       result?.choices?.[0]?.message?.content ||
       result?.response ||
@@ -240,10 +277,92 @@ async function generateScript(env, chatId, prompt) {
   }
 }
 
+// إعداد خطة إنتاج الفيديو مشهدًا بمشهد
+async function generateProduction(env, chatId, prompt) {
+  await sendMessage(
+    env,
+    chatId,
+    "🎬 جاري تجهيز خطة الإنتاج والمشاهد..."
+  );
+
+  try {
+    if (!env.AI) {
+      throw new Error("Workers AI binding is missing");
+    }
+
+    const result = await env.AI.run(MODEL, {
+      messages: [
+        {
+          role: "system",
+          content:
+            "أنت مخرج ومنتج محتوى وثائقي محترف في Creator X. " +
+            "حوّل الفكرة أو السكريبت إلى ملف إنتاج عملي جاهز للتنفيذ، باللهجة المصرية. " +
+            "اكتب بالعربية وبترتيب واضح:\n\n" +
+
+            "1) عنوان جذاب ومدة مقترحة للفيديو.\n" +
+            "2) ملخص الفكرة ورسالتها.\n" +
+            "3) قائمة المشاهد مرقمة. لكل مشهد اكتب:\n" +
+            "- مدة المشهد.\n" +
+            "- وصف الصورة والكادر وحركة الكاميرا.\n" +
+            "- نص التعليق الصوتي.\n" +
+            "- النص الظاهر على الشاشة.\n" +
+            "- المؤثرات الصوتية والموسيقى.\n" +
+            "- الانتقال للمشهد التالي.\n\n" +
+
+            "4) وصف بصري موحد للألوان والإضاءة والأسلوب.\n" +
+            "5) اكتب prompt باللغة الإنجليزية لتوليد صورة أو لقطة لكل مشهد، " +
+            "مع تجنب كتابة نصوص داخل الصورة.\n" +
+            "6) قائمة الأصول المطلوبة: صور وفيديوهات أرشيفية ومؤثرات وموسيقى.\n" +
+            "7) تعليمات المونتاج والإيقاع وتوقيت القطع.\n" +
+            "8) تدقيق الحقائق: افصل الحقائق المعروفة عن النظريات، " +
+            "ولا تخترع تواريخ أو أسماء أو اقتباسات أو مصادر. " +
+            "إذا كانت المعلومة غير مؤكدة فاكتب (تحتاج تحققًا).\n\n" +
+
+            "اجعل الخطة مفصلة وعملية وقابلة للتنفيذ. " +
+            "لا تدّعِ أنك أنشأت ملف فيديو أو صورًا أو صوتًا؛ " +
+            "المطلوب خطة إنتاج فقط."
+        },
+        {
+          role: "user",
+          content: prompt
+        }
+      ],
+      max_tokens: 2400,
+      chat_template_kwargs: {
+        enable_thinking: false
+      }
+    });
+
+    const answer =
+      result?.choices?.[0]?.message?.content ||
+      result?.response ||
+      result?.output_text;
+
+    if (!answer || !String(answer).trim()) {
+      throw new Error(
+        "AI returned no production plan: " +
+        JSON.stringify(result).slice(0, 1200)
+      );
+    }
+
+    await sendLongMessage(env, chatId, String(answer));
+
+  } catch (error) {
+    console.error("PRODUCTION_ERROR", error?.message || error);
+
+    await sendMessage(
+      env,
+      chatId,
+      "⚠️ تعذر تجهيز خطة الإنتاج:\n" +
+      String(error?.message || error).slice(0, 400)
+    );
+  }
+}
+
 // تقسيم الرسائل الطويلة
 async function sendLongMessage(env, chatId, text) {
   const chunks = text.match(/[\s\S]{1,3900}/g) || [
-    "لم يصل نص السكريبت."
+    "لم يصل النص."
   ];
 
   for (const chunk of chunks) {
