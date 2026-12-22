@@ -1,5 +1,5 @@
 
-const MODEL = "@cf/qwen/qwen3.8-27b";
+const MODEL = "@cf/meta/llama-3.1-8b-instruct";
 
 export default {
   async fetch(request, env) {
@@ -9,15 +9,29 @@ export default {
       return new Response("Creator X is alive 🚀");
     }
 
+    // Register Telegram webhook
+    if (url.pathname === "/setup-webhook") {
+      if (!env.WEBHOOK_SECRET || url.searchParams.get("key") !== env.WEBHOOK_SECRET) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      const result = await telegram(env, "setWebhook", {
+        url: `${url.origin}/telegram`,
+        secret_token: env.WEBHOOK_SECRET,
+        allowed_updates: ["message", "callback_query"]
+      });
+
+      return Response.json(result);
+    }
+
     if (url.pathname !== "/telegram" || request.method !== "POST") {
       return new Response("Not found", { status: 404 });
     }
 
-    const secret = request.headers.get(
-      "X-Telegram-Bot-Api-Secret-Token"
-    );
-
-    if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
+    if (
+      request.headers.get("X-Telegram-Bot-Api-Secret-Token") !==
+      env.WEBHOOK_SECRET
+    ) {
       return new Response("Unauthorized", { status: 401 });
     }
 
@@ -26,39 +40,34 @@ export default {
 
       if (update.callback_query) {
         const q = update.callback_query;
+        const chatId = q.message?.chat?.id;
+
         await telegram(env, "answerCallbackQuery", {
           callback_query_id: q.id
         });
 
-        const chatId = q.message.chat.id;
-
-        if (q.data === "script") {
-          await telegram(env, "sendMessage", {
-            chat_id: chatId,
-            text: "✍️ ابعتلي موضوع الفيديو أو الفكرة، وهجهزلك سكريبت احترافي."
-          });
-        } else {
-          const names = {
-            images: "🎨 توليد الصور",
-            videos: "🎬 توليد الفيديو",
-            voice: "🎙️ التعليق الصوتي",
-            clone: "🧑‍💻 استنساخ الصوت",
-            studio: "🎞️ الاستوديو الكامل"
+        if (chatId) {
+          const messages = {
+            script: "✍️ ابعتلي فكرة الفيديو وهجهزلك سكريبت.",
+            images: "🎨 خدمة الصور قيد التجهيز.",
+            videos: "🎬 خدمة الفيديو قيد التجهيز.",
+            voice: "🎙️ خدمة الصوت قيد التجهيز.",
+            clone: "🧑‍💻 خدمة استنساخ الصوت قيد التجهيز.",
+            studio: "🎞️ الاستوديو الكامل قيد التجهيز."
           };
 
-          await telegram(env, "sendMessage", {
-            chat_id: chatId,
-            text: `${names[q.data] || "الخدمة"} قيد التجهيز. 🚀`
-          });
+          await sendMessage(
+            env,
+            chatId,
+            messages[q.data] || "الخدمة قيد التجهيز."
+          );
         }
 
         return new Response("OK");
       }
 
       const message = update.message;
-      if (!message || !message.text) {
-        return new Response("OK");
-      }
+      if (!message?.text) return new Response("OK");
 
       const chatId = message.chat.id;
       const input = message.text.trim();
@@ -69,21 +78,20 @@ export default {
           text:
             "🚀 أهلاً بك في Creator X!\n\n" +
             "استوديو صناعة المحتوى بالذكاء الاصطناعي.\n" +
-            "Your AI Creative Studio.\n\n" +
             "اختار الخدمة:",
           reply_markup: {
             inline_keyboard: [
               [
-                { text: "🎨 الصور | Images", callback_data: "images" },
-                { text: "🎬 الفيديو | Videos", callback_data: "videos" }
+                { text: "🎨 الصور", callback_data: "images" },
+                { text: "🎬 الفيديو", callback_data: "videos" }
               ],
               [
-                { text: "🎙️ الصوت | Voice", callback_data: "voice" },
+                { text: "🎙️ الصوت", callback_data: "voice" },
                 { text: "🧑‍💻 استنساخ الصوت", callback_data: "clone" }
               ],
               [
-                { text: "✍️ كتابة سكريبت | Script", callback_data: "script" },
-                { text: "🎞️ الاستوديو | Studio", callback_data: "studio" }
+                { text: "✍️ كتابة سكريبت", callback_data: "script" },
+                { text: "🎞️ الاستوديو", callback_data: "studio" }
               ]
             ]
           }
@@ -96,17 +104,15 @@ export default {
         const prompt = input.replace(/^\/script\s*/, "");
 
         if (!prompt) {
-          await telegram(env, "sendMessage", {
-            chat_id: chatId,
-            text: "اكتب /script ثم موضوع الفيديو أو فكرته."
-          });
+          await sendMessage(
+            env,
+            chatId,
+            "اكتب /script ثم موضوع الفيديو أو فكرته."
+          );
           return new Response("OK");
         }
 
-        await telegram(env, "sendMessage", {
-          chat_id: chatId,
-          text: "⏳ جاري تجهيز السكريبت..."
-        });
+        await sendMessage(env, chatId, "⏳ جاري تجهيز السكريبت...");
 
         const result = await env.AI.run(MODEL, {
           messages: [
@@ -114,13 +120,10 @@ export default {
               role: "system",
               content:
                 "أنت كاتب محتوى محترف في Creator X. " +
-                "اكتب سكريبتات جذابة ومبتكرة باللهجة المصرية عند طلب العربية، " +
-                "مع افتتاحية قوية وتسلسل مشوق وخاتمة مناسبة."
+                "اكتب سكريبتات جذابة باللهجة المصرية، " +
+                "بافتتاحية قوية وتسلسل مشوق وخاتمة مؤثرة."
             },
-            {
-              role: "user",
-              content: prompt
-            }
+            { role: "user", content: prompt }
           ]
         });
 
@@ -129,22 +132,20 @@ export default {
           result.output ||
           "لم أتمكن من إنشاء السكريبت.";
 
-        await telegram(env, "sendMessage", {
-          chat_id: chatId,
-          text: String(answer).slice(0, 4000)
-        });
-
+        await sendMessage(env, chatId, String(answer).slice(0, 4000));
         return new Response("OK");
       }
 
-      await telegram(env, "sendMessage", {
-        chat_id: chatId,
-        text: "لإنشاء سكريبت، اكتب:\n/script ثم اكتب فكرتك.\n\nأو استخدم /start لعرض القائمة."
-      });
+      await sendMessage(
+        env,
+        chatId,
+        "أهلاً بك في Creator X 🚀\nاكتب /start للقائمة أو /script ثم فكرتك."
+      );
 
       return new Response("OK");
 
     } catch (error) {
+      console.error("Creator X error:", error);
       return new Response("Internal error", { status: 500 });
     }
   }
@@ -160,9 +161,18 @@ async function telegram(env, method, data) {
     }
   );
 
-  if (!response.ok) {
-    throw new Error("Telegram API error");
+  const result = await response.json();
+
+  if (!response.ok || !result.ok) {
+    throw new Error(result.description || "Telegram API error");
   }
 
-  return response.json();
+  return result;
+}
+
+async function sendMessage(env, chatId, text) {
+  return telegram(env, "sendMessage", {
+    chat_id: chatId,
+    text
+  });
 }
