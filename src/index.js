@@ -1,5 +1,5 @@
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct";
+const MODEL = "@cf/qwen/qwen3.8-27b";
 
 export default {
   async fetch(request, env) {
@@ -9,19 +9,22 @@ export default {
       return new Response("Creator X is alive 🚀");
     }
 
-    // Register Telegram webhook
+    // Webhook setup
     if (url.pathname === "/setup-webhook") {
       if (!env.WEBHOOK_SECRET || url.searchParams.get("key") !== env.WEBHOOK_SECRET) {
         return new Response("Unauthorized", { status: 401 });
       }
 
-      const result = await telegram(env, "setWebhook", {
-        url: `${url.origin}/telegram`,
-        secret_token: env.WEBHOOK_SECRET,
-        allowed_updates: ["message", "callback_query"]
-      });
-
-      return Response.json(result);
+      try {
+        const result = await telegram(env, "setWebhook", {
+          url: `${url.origin}/telegram`,
+          secret_token: env.WEBHOOK_SECRET,
+          allowed_updates: ["message", "callback_query"]
+        });
+        return Response.json(result);
+      } catch (error) {
+        return Response.json({ ok: false, error: error.message }, { status: 500 });
+      }
     }
 
     if (url.pathname !== "/telegram" || request.method !== "POST") {
@@ -38,6 +41,7 @@ export default {
     try {
       const update = await request.json();
 
+      // Handle button clicks
       if (update.callback_query) {
         const q = update.callback_query;
         const chatId = q.message?.chat?.id;
@@ -46,20 +50,30 @@ export default {
           callback_query_id: q.id
         });
 
-        if (chatId) {
+        if (!chatId) return new Response("OK");
+
+        if (q.data === "script") {
+          await telegram(env, "sendMessage", {
+            chat_id: chatId,
+            text: "✍️ اكتب فكرة الفيديو أو الموضوع اللي عايز تحوله لسكريبت، واضغط Reply على الرسالة دي.",
+            reply_markup: {
+              force_reply: true,
+              selective: true
+            }
+          });
+        } else {
           const messages = {
-            script: "✍️ ابعتلي فكرة الفيديو وهجهزلك سكريبت.",
-            images: "🎨 خدمة الصور قيد التجهيز.",
-            videos: "🎬 خدمة الفيديو قيد التجهيز.",
-            voice: "🎙️ خدمة الصوت قيد التجهيز.",
-            clone: "🧑‍💻 خدمة استنساخ الصوت قيد التجهيز.",
-            studio: "🎞️ الاستوديو الكامل قيد التجهيز."
+            images: "🎨 توليد الصور لم يتم تفعيله بعد.",
+            videos: "🎬 توليد الفيديو لم يتم تفعيله بعد.",
+            voice: "🎙️ توليد الصوت لم يتم تفعيله بعد.",
+            clone: "🧑‍💻 استنساخ الصوت لم يتم تفعيله بعد.",
+            studio: "🎞️ الاستوديو الكامل قيد التطوير."
           };
 
           await sendMessage(
             env,
             chatId,
-            messages[q.data] || "الخدمة قيد التجهيز."
+            messages[q.data] || "الخدمة غير متاحة حاليًا."
           );
         }
 
@@ -72,6 +86,7 @@ export default {
       const chatId = message.chat.id;
       const input = message.text.trim();
 
+      // Main menu
       if (input === "/start" || input === "/menu") {
         await telegram(env, "sendMessage", {
           chat_id: chatId,
@@ -100,56 +115,96 @@ export default {
         return new Response("OK");
       }
 
+      // Direct /script command
       if (input.startsWith("/script")) {
         const prompt = input.replace(/^\/script\s*/, "");
-
         if (!prompt) {
-          await sendMessage(
-            env,
-            chatId,
-            "اكتب /script ثم موضوع الفيديو أو فكرته."
-          );
+          await sendMessage(env, chatId, "اكتب /script وبعدها فكرة الفيديو.");
           return new Response("OK");
         }
 
-        await sendMessage(env, chatId, "⏳ جاري تجهيز السكريبت...");
+        await generateScript(env, chatId, prompt);
+        return new Response("OK");
+      }
 
-        const result = await env.AI.run(MODEL, {
-          messages: [
-            {
-              role: "system",
-              content:
-                "أنت كاتب محتوى محترف في Creator X. " +
-                "اكتب سكريبتات جذابة باللهجة المصرية، " +
-                "بافتتاحية قوية وتسلسل مشوق وخاتمة مؤثرة."
-            },
-            { role: "user", content: prompt }
-          ]
-        });
+      // User replied to the script request
+      const replyText = message.reply_to_message?.text || "";
 
-        const answer =
-          result.response ||
-          result.output ||
-          "لم أتمكن من إنشاء السكريبت.";
-
-        await sendMessage(env, chatId, String(answer).slice(0, 4000));
+      if (replyText.includes("اكتب فكرة الفيديو أو الموضوع")) {
+        await generateScript(env, chatId, input);
         return new Response("OK");
       }
 
       await sendMessage(
         env,
         chatId,
-        "أهلاً بك في Creator X 🚀\nاكتب /start للقائمة أو /script ثم فكرتك."
+        "أهلاً بك في Creator X 🚀\nاكتب /start لعرض الخدمات، أو /script ثم فكرة الفيديو."
       );
 
       return new Response("OK");
 
     } catch (error) {
       console.error("Creator X error:", error);
-      return new Response("Internal error", { status: 500 });
+      return new Response("OK");
     }
   }
 };
+
+async function generateScript(env, chatId, prompt) {
+  await sendMessage(env, chatId, "⏳ جاري تجهيز السكريبت بالذكاء الاصطناعي...");
+
+  try {
+    if (!env.AI) {
+      throw new Error("Workers AI binding is missing");
+    }
+
+    const result = await env.AI.run(MODEL, {
+      messages: [
+        {
+          role: "system",
+          content:
+            "أنت كاتب محتوى محترف في Creator X. " +
+            "اكتب سكريبت فيديو احترافي باللهجة المصرية. " +
+            "ابدأ بهوك قوي يجذب الانتباه، ثم مقدمة مشوقة، " +
+            "ثم تسلسل واضح للأحداث، ثم خاتمة قوية. " +
+            "اجعل النص مناسبًا للتعليق الصوتي والتصوير."
+        },
+        {
+          role: "user",
+          content: prompt
+        }
+      ],
+      max_tokens: 1400
+    });
+
+    const answer =
+      result?.response ||
+      result?.output_text ||
+      result?.output ||
+      result?.result?.response;
+
+    if (!answer) {
+      throw new Error("The AI model returned an empty response");
+    }
+
+    await sendLongMessage(env, chatId, String(answer));
+
+  } catch (error) {
+    console.error("AI generation error:", error);
+    await sendMessage(
+      env,
+      chatId,
+      "⚠️ حصلت مشكلة أثناء إنشاء السكريبت. جرّب مرة تانية بعد قليل."
+    );
+  }
+}
+
+async function sendLongMessage(env, chatId, text) {
+  const chunks = text.match(/[\s\S]{1,3900}/g) || ["لم يصل نص السكريبت."];
+  for (const chunk of chunks) {
+    await sendMessage(env, chatId, chunk);
+  }
+}
 
 async function telegram(env, method, data) {
   const response = await fetch(
