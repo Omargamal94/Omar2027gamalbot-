@@ -47,7 +47,7 @@ export default {
     try {
       const update = await request.json();
 
-      // Button clicks
+      // التعامل مع ضغط الأزرار
       if (update.callback_query) {
         const q = update.callback_query;
         const chatId = q.message?.chat?.id;
@@ -95,7 +95,7 @@ export default {
       const chatId = message.chat.id;
       const input = message.text.trim();
 
-      // Start menu
+      // القائمة الرئيسية
       if (input === "/start" || input === "/menu") {
         await telegram(env, "sendMessage", {
           chat_id: chatId,
@@ -124,7 +124,7 @@ export default {
         return new Response("OK");
       }
 
-      // Direct script command
+      // أمر كتابة السكريبت مباشرة
       if (input.startsWith("/script")) {
         const prompt = input.replace(/^\/script\s*/, "");
 
@@ -141,7 +141,7 @@ export default {
         return new Response("OK");
       }
 
-      // Reply to script request
+      // استقبال فكرة الفيديو كرد على رسالة البوت
       const replyText = message.reply_to_message?.text || "";
 
       if (
@@ -172,6 +172,7 @@ export default {
   }
 };
 
+// توليد السكريبت بالذكاء الاصطناعي
 async function generateScript(env, chatId, prompt) {
   await sendMessage(
     env,
@@ -193,26 +194,30 @@ async function generateScript(env, chatId, prompt) {
             "اكتب سكريبت فيديو احترافي باللهجة المصرية. " +
             "ابدأ بهوك قوي يجذب الانتباه، ثم مقدمة مشوقة، " +
             "ثم تسلسل واضح للأحداث، ثم خاتمة مؤثرة. " +
-            "اجعل النص مناسبًا للتعليق الصوتي والتصوير."
+            "اجعل النص مناسبًا للتعليق الصوتي والتصوير. " +
+            "أخرج السكريبت النهائي فقط دون شرح."
         },
         {
           role: "user",
           content: prompt
         }
       ],
-      max_tokens: 1400
+      max_tokens: 1800,
+      chat_template_kwargs: {
+        enable_thinking: false
+      }
     });
 
+    // قراءة صيغة استجابة Qwen الصحيحة
     const answer =
+      result?.choices?.[0]?.message?.content ||
       result?.response ||
-      result?.output_text ||
-      result?.output ||
-      result?.result?.response;
+      result?.output_text;
 
-    if (!answer) {
+    if (!answer || !String(answer).trim()) {
       throw new Error(
-        "AI returned an empty response: " +
-        JSON.stringify(result).slice(0, 1000)
+        "AI returned no final text: " +
+        JSON.stringify(result).slice(0, 1500)
       );
     }
 
@@ -235,6 +240,7 @@ async function generateScript(env, chatId, prompt) {
   }
 }
 
+// تقسيم الرسائل الطويلة
 async function sendLongMessage(env, chatId, text) {
   const chunks = text.match(/[\s\S]{1,3900}/g) || [
     "لم يصل نص السكريبت."
@@ -245,7 +251,12 @@ async function sendLongMessage(env, chatId, text) {
   }
 }
 
+// الاتصال بتليجرام
 async function telegram(env, method, data) {
+  if (!env.BOT_TOKEN) {
+    throw new Error("BOT_TOKEN is missing");
+  }
+
   const response = await fetch(
     `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,
     {
@@ -268,6 +279,7 @@ async function telegram(env, method, data) {
   return result;
 }
 
+// إرسال رسالة
 async function sendMessage(env, chatId, text) {
   return telegram(env, "sendMessage", {
     chat_id: chatId,
