@@ -571,6 +571,24 @@ export default {
 };
 
 // ================================================
+// أدوات المهلة الزمنية
+// ================================================
+
+function withTimeout(promise, ms, label) {
+  let timer;
+
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(label + " timeout after " + ms + "ms")),
+        ms
+      );
+    })
+  ]).finally(() => clearTimeout(timer));
+}
+
+// ================================================
 // محركات الذكاء الاصطناعي
 // ================================================
 
@@ -638,14 +656,18 @@ async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
 
   if (env.AI) {
     try {
-      const result = await env.AI.run(QWEN_MODEL, {
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: prompt }
-        ],
-        max_tokens: maxTokens,
-        chat_template_kwargs: { enable_thinking: false }
-      });
+      const result = await withTimeout(
+        env.AI.run(QWEN_MODEL, {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt }
+          ],
+          max_tokens: maxTokens,
+          chat_template_kwargs: { enable_thinking: false }
+        }),
+        25000,
+        "Qwen"
+      );
 
       const answer =
         result?.choices?.[0]?.message?.content ||
@@ -686,7 +708,8 @@ async function generateGemini(env, systemPrompt, prompt, maxTokens) {
         generationConfig: {
           maxOutputTokens: maxTokens
         }
-      })
+      }),
+      signal: AbortSignal.timeout(25000)
     }
   );
 
@@ -722,7 +745,8 @@ async function openAICompatible(
       ],
       max_tokens: maxTokens,
       temperature: 0.7
-    })
+    }),
+    signal: AbortSignal.timeout(25000)
   });
 
   const data = await response.json();
@@ -828,7 +852,8 @@ async function generateVoice(env, chatId, text) {
               }
             ]
           }
-        })
+        }),
+        signal: AbortSignal.timeout(60000)
       }
     );
 
@@ -873,7 +898,8 @@ async function generateVoice(env, chatId, text) {
       "/sendAudio",
       {
         method: "POST",
-        body: form
+        body: form,
+        signal: AbortSignal.timeout(60000)
       }
     );
 
@@ -961,7 +987,8 @@ async function telegram(env, method, data) {
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data)
+      body: JSON.stringify(data),
+      signal: AbortSignal.timeout(25000)
     }
   );
 
@@ -1037,7 +1064,8 @@ async function checkMagicHourAccount(env) {
     headers: {
       Authorization: `Bearer ${env.MAGIC_HOUR_API_KEY}`,
       Accept: "application/json"
-    }
+    },
+    signal: AbortSignal.timeout(25000)
   });
 
   const data = await response.json().catch(() => ({}));
@@ -1079,7 +1107,8 @@ async function estimateMagicHourVideo(env) {
     headers: {
       Authorization: `Bearer ${env.MAGIC_HOUR_API_KEY}`,
       Accept: "application/json"
-    }
+    },
+    signal: AbortSignal.timeout(25000)
   });
 
   const data = await response.json().catch(() => ({}));
@@ -1147,7 +1176,8 @@ async function createMagicHourVideo(env, prompt, idempotencyKey) {
         model: MH_MODEL,
         name: "Creator X video",
         resolution: MH_RESOLUTION
-      })
+      }),
+      signal: AbortSignal.timeout(60000)
     }
   );
 
@@ -1173,7 +1203,8 @@ async function getMagicHourVideoStatus(env, projectId) {
       headers: {
         Authorization: `Bearer ${env.MAGIC_HOUR_API_KEY}`,
         Accept: "application/json"
-      }
+      },
+      signal: AbortSignal.timeout(25000)
     }
   );
 
