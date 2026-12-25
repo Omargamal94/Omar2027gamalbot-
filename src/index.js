@@ -197,6 +197,44 @@ export default {
           return new Response("OK");
         }
 
+
+        if (data === "rf_confirm" || data === "ss_confirm") {
+          if (!isAdmin) {
+            await sendMessage(env, chatId, "هذا الإجراء للمدير فقط.");
+            return new Response("OK");
+          }
+          const body = q.message?.text || "";
+          const marker = "الوصف:\n";
+          const start = body.indexOf(marker);
+          const end = body.indexOf("\n\nتنبيه:", start);
+          const prompt = start >= 0 ? body.slice(start + marker.length, end >= 0 ? end : undefined).trim() : "";
+          if (!prompt) {
+            await sendMessage(env, chatId, "تعذر قراءة الوصف. أرسل طلبًا جديدًا.");
+            return new Response("OK");
+          }
+          await telegram(env, "editMessageText", {
+            chat_id: chatId,
+            message_id: q.message.message_id,
+            text: data === "rf_confirm" ? "⏳ جاري إرسال طلب Renderful..." : "⏳ جاري إرسال طلب Shotstack Sandbox..."
+          });
+          try {
+            if (data === "rf_confirm") {
+              const result = await createRenderfulVideo(env, prompt);
+              const id = result?.id || result?.generation_id || result?.data?.id;
+              if (!id) throw new Error("Renderful لم يُرجع Generation ID: " + JSON.stringify(result).slice(0, 500));
+              await sendMessage(env, chatId, "✅ تم إرسال طلب Renderful.\nGeneration ID: " + id + "\nللمتابعة: /rfstatus " + id);
+            } else {
+              const result = await createShotstackTitleVideo(env, prompt);
+              const id = result?.response?.id || result?.id;
+              if (!id) throw new Error("Shotstack لم يُرجع Render ID: " + JSON.stringify(result).slice(0, 500));
+              await sendMessage(env, chatId, "✅ تم إرسال طلب Shotstack Sandbox.\nRender ID: " + id + "\nللمتابعة: /ssstatus " + id);
+            }
+          } catch (error) {
+            await sendMessage(env, chatId, "⚠️ فشل إرسال طلب الفيديو:\n" + String(error.message).slice(0, 900));
+          }
+          return new Response("OK");
+        }
+
         const prompts = {
           production:
             "🎬 ابعت فكرة الفيديو أو السكريبت لتحويله إلى خطة إنتاج.",
@@ -205,7 +243,7 @@ export default {
           images:
             "🎨 توليد الصور يحتاج تفعيل وربط محرك الصور.",
           videos:
-            "🎬 استخدم الأمر /mhcreate متبوعًا بوصف الفيديو لإنشاء فيديو.",
+            "🎬 محركات الفيديو: /mhcreate لوصف الفيديو (Magic Hour)، /rfcreate لوصف الفيديو (Renderful)، /sscreate لنص فيديو عنوان (Shotstack Sandbox).",
           voice:
             "🎙️ ابعت النص الذي تريد تحويله إلى تعليق صوتي.",
           clone:
@@ -250,7 +288,7 @@ export default {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
           return new Response("OK");
-        }
+                 }
 
         await sendMessage(env, chatId, "🔎 جاري فحص حساب Magic Hour...");
 
@@ -297,8 +335,8 @@ export default {
 
           const balance = Number(account.credits);
 
-          if (!Number.isFinite(balance)) 
-                        throw new Error("تعذر قراءة رصيد الحساب.");
+          if (!Number.isFinite(balance)) {
+            throw new Error("تعذر قراءة رصيد الحساب.");
           }
 
           const choice = await findAffordableVideoSettings(
@@ -486,6 +524,117 @@ export default {
         return new Response("OK");
       }
 
+
+      if (input === "/rfbalance" || input === "/rfmodels") {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        try {
+          const path = input === "/rfbalance" ? "/account/balance" : "/models?type=text-to-video";
+          const data = await renderfulRequest(env, "GET", path);
+          await sendMessage(env, chatId, "✅ Renderful " + (input === "/rfbalance" ? "Balance" : "Text-to-Video Models") + ":\n" + JSON.stringify(data, null, 2).slice(0, 3500) + "\n\nلم يتم إنشاء فيديو أو خصم رصيد.");
+        } catch (error) {
+          await sendMessage(env, chatId, "⚠️ Renderful: " + error.message);
+        }
+        return new Response("OK");
+      }
+
+      if (input.startsWith("/rfcreate")) {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        const prompt = input.slice("/rfcreate".length).trim();
+        if (!prompt) {
+          await sendMessage(env, chatId, "اكتب: /rfcreate وصف الفيديو");
+          return new Response("OK");
+        }
+        try {
+          const models = await renderfulRequest(env, "GET", "/models?type=text-to-video");
+          const list = models?.models || models?.data?.models || models?.data || [];
+          const first = Array.isArray(list) ? list[0] : null;
+          const model = typeof first === "string" ? first : (first?.id || first?.model || first?.model_id);
+          if (!model) throw new Error("لم أستطع تحديد موديل text-to-video من قائمة Renderful. استخدم /rfmodels لمراجعة الموديلات.");
+          await telegram(env, "sendMessage", {
+            chat_id: chatId,
+            text: "🎬 تأكيد إنشاء فيديو عبر Renderful\n\nالموديل: " + model + "\nالوصف:\n" + prompt + "\n\nتنبيه: تكلفة هذا الموديل غير مؤكدة من API؛ قد يخصم رصيدًا. لن يُرسل الطلب إلا بعد موافقتك.",
+            reply_markup: { inline_keyboard: [[{ text: "✅ أوافق على الإرسال", callback_data: "rf_confirm" }, { text: "❌ إلغاء", callback_data: "mh_cancel" }]] }
+          });
+        } catch (error) {
+          await sendMessage(env, chatId, "⚠️ تعذر تجهيز Renderful: " + error.message);
+        }
+        return new Response("OK");
+      }
+
+      if (input.startsWith("/rfstatus")) {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        const id = input.slice("/rfstatus".length).trim();
+        if (!id) {
+          await sendMessage(env, chatId, "اكتب: /rfstatus GENERATION_ID");
+          return new Response("OK");
+                 }
+        try {
+          const data = await renderfulRequest(env, "GET", "/generations/" + encodeURIComponent(id));
+          const job = data?.data || data;
+          const status = job?.status || "unknown";
+          const output = Array.isArray(job?.outputs) ? job.outputs.find(x => typeof x === "string") || job.outputs.find(x => x?.url)?.url : (job?.output?.url || job?.video_url || job?.url);
+          if (status === "completed" && output) {
+            await telegram(env, "sendVideo", { chat_id: chatId, video: output, caption: "🎬 فيديو Renderful جاهز" });
+          } else {
+            await sendMessage(env, chatId, "🎬 Renderful\nID: " + id + "\nالحالة: " + status + "\n" + (job?.error ? "الخطأ: " + JSON.stringify(job.error) : "لم يكتمل الفيديو بعد."));
+          }
+        } catch (error) {
+          await sendMessage(env, chatId, "⚠️ تعذر فحص Renderful: " + error.message);
+        }
+        return new Response("OK");
+      }
+
+      if (input.startsWith("/sscreate")) {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        const prompt = input.slice("/sscreate".length).trim();
+        if (!prompt) {
+          await sendMessage(env, chatId, "اكتب: /sscreate النص الذي يظهر على الفيديو");
+          return new Response("OK");
+        }
+        await telegram(env, "sendMessage", {
+          chat_id: chatId,
+          text: "🎞️ تأكيد إنشاء فيديو عنوان عبر Shotstack Sandbox\n\nالوصف:\n" + prompt + "\n\nتنبيه: هذا ينشئ فيديو عنوان/بطاقة نصية مدته 8 ثوانٍ، وليس توليد مشاهد AI. بيئة Sandbox عادةً لا تخصم رصيدًا من عملية الرندر نفسها، لكن أي عناصر AI مدفوعة مستثناة. لن يُرسل الطلب إلا بعد موافقتك.",
+          reply_markup: { inline_keyboard: [[{ text: "✅ أوافق على الإرسال", callback_data: "ss_confirm" }, { text: "❌ إلغاء", callback_data: "mh_cancel" }]] }
+        });
+        return new Response("OK");
+      }
+
+      if (input.startsWith("/ssstatus")) {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        const id = input.slice("/ssstatus".length).trim();
+        if (!id) {
+          await sendMessage(env, chatId, "اكتب: /ssstatus RENDER_ID");
+          return new Response("OK");
+        }
+        try {
+          const data = await shotstackRequest(env, "GET", "/render/" + encodeURIComponent(id));
+          const job = data?.response || data;
+          if (job?.status === "done" && job?.url) {
+            await telegram(env, "sendVideo", { chat_id: chatId, video: job.url, caption: "🎬 فيديو Shotstack جاهز" });
+          } else {
+            await sendMessage(env, chatId, "🎞️ Shotstack\nID: " + id + "\nالحالة: " + (job?.status || "unknown") + "\n" + (job?.error || "لم يكتمل الفيديو بعد."));
+          }
+        } catch (error) {
+          await sendMessage(env, chatId, "⚠️ تعذر فحص Shotstack: " + error.message);
+        }
+        return new Response("OK");
+      }
+
       if (input === "/start" || input === "/menu") {
         await telegram(env, "sendMessage", {
           chat_id: chatId,
@@ -620,7 +769,10 @@ export default {
         "/mhcheck لفحص حساب Magic Hour.\n" +
         "/mhestimate لتقدير تكلفة الفيديو حسب الرصيد.\n" +
         "/mhcreate وصف الفيديو لطلب إنشائه.\n" +
-        "/mhstatus PROJECT_ID لمتابعة الفيديو."
+        "/mhstatus PROJECT_ID لمتابعة Magic Hour.\n" +
+        "/rfbalance و /rfmodels لفحص Renderful.\n" +
+        "/rfcreate وصف الفيديو ثم /rfstatus ID.\n" +
+        "/sscreate نص العنوان ثم /ssstatus ID."
       );
 
       return new Response("OK");
@@ -635,6 +787,78 @@ export default {
   }
 };
 
+
+async function renderfulRequest(env, method, path, body) {
+  if (!env.RENDERFUL_API_KEY) throw new Error("RENDERFUL_API_KEY غير موجود في Cloudflare Secrets.");
+  const response = await fetch("https://api.renderful.ai/api/v1" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + env.RENDERFUL_API_KEY,
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(60000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.message || data?.error || "Renderful HTTP " + response.status);
+  return data;
+}
+
+async function createRenderfulVideo(env, prompt) {
+  const models = await renderfulRequest(env, "GET", "/models?type=text-to-video");
+  const list = models?.models || models?.data?.models || models?.data || [];
+  const first = Array.isArray(list) ? list[0] : null;
+  const model = typeof first === "string" ? first : (first?.id || first?.model || first?.model_id);
+  if (!model) throw new Error("لا يوجد موديل text-to-video متاح في Renderful.");
+  return await renderfulRequest(env, "POST", "/generations", {
+    type: "text-to-video",
+    model,
+    input: { prompt, aspect_ratio: "16:9", duration: 5 }
+  });
+}
+
+async function shotstackRequest(env, method, path, body) {
+  if (!env.SHOTSTACK_API_KEY) throw new Error("SHOTSTACK_API_KEY غير موجود في Cloudflare Secrets.");
+  const response = await fetch("https://api.shotstack.io/edit/stage" + path, {
+    method,
+    headers: {
+      "x-api-key": env.SHOTSTACK_API_KEY,
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(60000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.message || data?.error || "Shotstack HTTP " + response.status);
+  return data;
+}
+
+async function createShotstackTitleVideo(env, title) {
+  return await shotstackRequest(env, "POST", "/render", {
+    timeline: {
+      background: "#101827",
+      tracks: [{
+        clips: [{
+          asset: {
+            type: "title",
+            text: title.slice(0, 180),
+            style: "minimal",
+            size: "xlarge",
+            position: "center"
+          },
+          start: 0,
+          length: 8
+        }]
+      }]
+    },
+    output: {
+      format: "mp4",
+      resolution: "sd",
+      aspectRatio: "16:9"
+    }
+  });
 async function withTimeout(promise, ms, label = "operation") {
   let timer;
   try {
@@ -647,6 +871,8 @@ async function withTimeout(promise, ms, label = "operation") {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
 async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
   const errors = [];
 
@@ -990,7 +1216,7 @@ async function generateProduction(env, chatId, prompt) {
     );
 
     await sendLongMessage(env, chatId, answer);
-  } catch (error) {
+      } catch (error) {
     console.error("PRODUCTION_ERROR", error);
 
     await sendMessage(
@@ -1000,6 +1226,8 @@ async function generateProduction(env, chatId, prompt) {
       String(error.message).slice(0, 800)
     );
   }
+}
+
 async function sendLongMessage(env, chatId, text) {
   const chunks = text.match(/[\s\S]{1,3900}/g) || ["لم يصل النص."];
 
