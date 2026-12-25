@@ -297,8 +297,8 @@ export default {
 
           const balance = Number(account.credits);
 
-          if (!Number.isFinite(balance)) {
-            throw new Error("تعذر قراءة رصيد الحساب.");
+          if (!Number.isFinite(balance)) 
+                        throw new Error("تعذر قراءة رصيد الحساب.");
           }
 
           const choice = await findAffordableVideoSettings(
@@ -306,8 +306,8 @@ export default {
             balance
           );
 
-          if (!choice) 
-                      await sendMessage(
+          if (!choice) {
+            await sendMessage(
               env,
               chatId,
               "❌ لا توجد مدة فيديو تناسب رصيدك الحالي.\n\n" +
@@ -375,7 +375,6 @@ export default {
 
         try {
           const account = await checkMagicHourAccount(env);
-
           assertFreeOnlyAccount(account);
 
           const balance = Number(account.credits);
@@ -602,8 +601,8 @@ export default {
       if (replyText.includes("فكرة الفيديو") ||
           replyText.includes("الموضوع")) {
         ctx.waitUntil(
-          generateScript(env, chatId, input).catch(async error => 
-                        console.error("SCRIPT_BACKGROUND_ERROR", error);
+          generateScript(env, chatId, input).catch(async error => {
+            console.error("SCRIPT_BACKGROUND_ERROR", error);
             await sendMessage(env, chatId, "⚠️ خطأ في السكريبت: " + error.message);
           })
         );
@@ -648,10 +647,9 @@ async function withTimeout(promise, ms, label = "operation") {
   } finally {
     if (timer) clearTimeout(timer);
   }
-}
-
 async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
   const errors = [];
+
   if (env.GEMINI_API_KEY) {
     try {
       const result = await generateGemini(env, systemPrompt, prompt, maxTokens);
@@ -999,11 +997,9 @@ async function generateProduction(env, chatId, prompt) {
       env,
       chatId,
       "⚠️ تعذر تجهيز خطة الإنتاج:\n" +
-      error.message.slice(0, 700)
+      String(error.message).slice(0, 800)
     );
   }
-}
-
 async function sendLongMessage(env, chatId, text) {
   const chunks = text.match(/[\s\S]{1,3900}/g) || ["لم يصل النص."];
 
@@ -1126,10 +1122,6 @@ async function checkMagicHourAccount(env) {
   };
 }
 
-// ================================================
-// تقدير تكلفة الفيديو حسب المدة
-// ================================================
-
 async function estimateMagicHourVideo(env, seconds = MH_SECONDS) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error("MAGIC_HOUR_API_KEY غير موجود");
@@ -1184,7 +1176,6 @@ function getEstimatedCredits(data) {
   return NaN;
 }
 
-// تجربة المدد من الأطول إلى الأقصر واختيار ما يناسب الرصيد
 async function findAffordableVideoSettings(env, balance) {
   if (!Number.isFinite(balance) || balance <= 0) {
     return null;
@@ -1219,11 +1210,13 @@ function isAutoReloadDisabled(value) {
 
 function assertFreeOnlyAccount(account) {
   const tier = String(account?.tier ?? "").trim().toLowerCase();
+
   if (tier !== "free" && tier !== "free plan") {
     throw new Error(
       "حماية الميزانية: لم يتم تأكيد أن حساب Magic Hour على الخطة المجانية. لن يتم إنشاء فيديو أو خصم رصيد."
     );
   }
+
   if (!isAutoReloadDisabled(account?.autoReload)) {
     throw new Error(
       "حماية الميزانية: Auto Reload ليس Disabled بشكل مؤكد. لن يتم إنشاء فيديو أو خصم رصيد."
