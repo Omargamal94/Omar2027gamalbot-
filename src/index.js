@@ -119,11 +119,7 @@ export default {
           try {
             const account = await checkMagicHourAccount(env);
 
-            if (!isAutoReloadDisabled(account.autoReload)) {
-              throw new Error(
-                "حالة Auto Reload غير مؤكدة أنها Disabled. توقفنا للحماية."
-              );
-            }
+            assertFreeOnlyAccount(account);
 
             const balance = Number(account.credits);
 
@@ -297,11 +293,7 @@ export default {
         try {
           const account = await checkMagicHourAccount(env);
 
-          if (!isAutoReloadDisabled(account.autoReload)) {
-            throw new Error(
-              "Auto Reload غير مؤكد أنه Disabled. توقفنا للحماية."
-            );
-          }
+          assertFreeOnlyAccount(account);
 
           const balance = Number(account.credits);
 
@@ -314,8 +306,8 @@ export default {
             balance
           );
 
-          if (!choice) {
-            await sendMessage(
+          if (!choice) 
+                      await sendMessage(
               env,
               chatId,
               "❌ لا توجد مدة فيديو تناسب رصيدك الحالي.\n\n" +
@@ -384,11 +376,7 @@ export default {
         try {
           const account = await checkMagicHourAccount(env);
 
-          if (!isAutoReloadDisabled(account.autoReload)) {
-            throw new Error(
-              "Auto Reload غير مؤكد أنه Disabled. لم نرسل طلب إنشاء."
-            );
-          }
+          assertFreeOnlyAccount(account);
 
           const balance = Number(account.credits);
 
@@ -614,8 +602,8 @@ export default {
       if (replyText.includes("فكرة الفيديو") ||
           replyText.includes("الموضوع")) {
         ctx.waitUntil(
-          generateScript(env, chatId, input).catch(async error => {
-            console.error("SCRIPT_BACKGROUND_ERROR", error);
+          generateScript(env, chatId, input).catch(async error => 
+                        console.error("SCRIPT_BACKGROUND_ERROR", error);
             await sendMessage(env, chatId, "⚠️ خطأ في السكريبت: " + error.message);
           })
         );
@@ -647,6 +635,29 @@ export default {
     }
   }
 };
+
+async function withTimeout(promise, ms, label = "operation") {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label + " timeout after " + ms + "ms")), ms);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
+  const errors = [];
+  if (env.GEMINI_API_KEY) {
+    try {
+      const result = await generateGemini(env, systemPrompt, prompt, maxTokens);
+      if (result) return result;
+    } catch (e) {
+      errors.push("Gemini: " + e.message);
     }
   }
 
@@ -1204,6 +1215,20 @@ function isAutoReloadDisabled(value) {
     "no",
     "0"
   ].includes(String(value ?? "").trim().toLowerCase());
+}
+
+function assertFreeOnlyAccount(account) {
+  const tier = String(account?.tier ?? "").trim().toLowerCase();
+  if (tier !== "free" && tier !== "free plan") {
+    throw new Error(
+      "حماية الميزانية: لم يتم تأكيد أن حساب Magic Hour على الخطة المجانية. لن يتم إنشاء فيديو أو خصم رصيد."
+    );
+  }
+  if (!isAutoReloadDisabled(account?.autoReload)) {
+    throw new Error(
+      "حماية الميزانية: Auto Reload ليس Disabled بشكل مؤكد. لن يتم إنشاء فيديو أو خصم رصيد."
+    );
+  }
 }
 
 async function createMagicHourVideo(
