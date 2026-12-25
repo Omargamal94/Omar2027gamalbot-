@@ -1,8 +1,8 @@
 
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
 const OPENAI_MODEL = "gpt-4.1-mini";
-const GROQ_MODEL = "llama-3.3-70b-versatile";
+const GROQ_MODEL = "openai/gpt-oss-120b";
 
 const MH_MODEL = "ltx-2.5";
 const MH_SECONDS = 5;
@@ -627,7 +627,7 @@ async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
       const result = await openAICompatible(
         "https://api.groq.com/openai/v1/chat/completions",
         env.GROQ_API_KEY,
-        env.GROQ_MODEL || GROQ_MODEL,
+        GROQ_MODEL,
         systemPrompt,
         prompt,
         maxTokens
@@ -665,7 +665,7 @@ async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
           max_tokens: maxTokens,
           chat_template_kwargs: { enable_thinking: false }
         }),
-        25000,
+        45000,
         "Qwen"
       );
 
