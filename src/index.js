@@ -1,4 +1,3 @@
-
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
 const OPENAI_MODEL = "gpt-4.1-mini";
@@ -648,56 +647,6 @@ export default {
     }
   }
 };
-
-// ================================================
-// أدوات المهلة الزمنية
-// ================================================
-
-function withTimeout(promise, ms, label) {
-  let timer;
-
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(label + " timeout after " + ms + "ms")),
-        ms
-      );
-    })
-  ]).finally(() => clearTimeout(timer));
-}
-
-// ================================================
-// محركات الذكاء الاصطناعي
-// ================================================
-
-async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
-  const errors = [];
-
-  if (env.OPENAI_API_ENABLED === "YES" && env.OPENAI_API_KEY) {
-    try {
-      const result = await openAICompatible(
-        "https://api.openai.com/v1/chat/completions",
-        env.OPENAI_API_KEY,
-        env.OPENAI_MODEL || OPENAI_MODEL,
-        systemPrompt,
-        prompt,
-        maxTokens
-      );
-      if (result) return result;
-    } catch (e) {
-      errors.push("OpenAI: " + e.message);
-    }
-  }
-
-  if (env.GEMINI_API_KEY) {
-    try {
-      const result = await generateGemini(
-        env, systemPrompt, prompt, maxTokens
-      );
-      if (result) return result;
-    } catch (e) {
-      errors.push("Gemini: " + e.message);
     }
   }
 
