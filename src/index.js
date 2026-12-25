@@ -1,3 +1,4 @@
+
 const GEMINI_MODEL = "gemini-2.5-flash";
 const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
 const OPENAI_MODEL = "gpt-4.1-mini";
@@ -49,10 +50,6 @@ export default {
     try {
       const update = await request.json();
 
-      // =========================================
-      // Telegram callback buttons
-      // =========================================
-
       if (update.callback_query) {
         const q = update.callback_query;
         const chatId = q.message?.chat?.id;
@@ -68,7 +65,6 @@ export default {
 
         const data = q.data || "";
 
-        // إلغاء إنشاء الفيديو
         if (data === "mh_cancel") {
           await telegram(env, "editMessageText", {
             chat_id: chatId,
@@ -78,7 +74,6 @@ export default {
           return new Response("OK");
         }
 
-        // تأكيد إنشاء الفيديو
         if (data === "mh_confirm") {
           if (!isAdmin) {
             await sendMessage(env, chatId, "هذا الإجراء للمدير فقط.");
@@ -108,7 +103,6 @@ export default {
           }
 
           try {
-            // إعادة فحص الحساب قبل الخصم
             const account = await checkMagicHourAccount(env);
 
             if (!isAutoReloadDisabled(account.autoReload)) {
@@ -138,7 +132,6 @@ export default {
               text: "تم تأكيدك. جاري إرسال طلب الفيديو إلى Magic Hour..."
             });
 
-            // استخدام callback query ID كمفتاح منع التكرار
             const result = await createMagicHourVideo(
               env,
               prompt,
@@ -223,10 +216,7 @@ export default {
         env.CREATOR_X_ADMIN_ID &&
         String(chatId) === String(env.CREATOR_X_ADMIN_ID);
 
-      // =========================================
-      // Magic Hour: فحص الحساب
-      // =========================================
-
+      // فحص حساب Magic Hour
       if (input === "/mhcheck") {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
@@ -258,10 +248,7 @@ export default {
         return new Response("OK");
       }
 
-      // =========================================
-      // Magic Hour: تقدير التكلفة
-      // =========================================
-
+      // تقدير تكلفة الفيديو
       if (input === "/mhestimate") {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
@@ -295,10 +282,7 @@ export default {
         return new Response("OK");
       }
 
-      // =========================================
-      // Magic Hour: طلب إنشاء فيديو
-      // =========================================
-
+      // طلب إنشاء فيديو
       if (input.startsWith("/mhcreate")) {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
@@ -387,30 +371,42 @@ export default {
         return new Response("OK");
       }
 
-      // =========================================
-      // Magic Hour: متابعة فيديو
-      // =========================================
-
-      if (input.startsWith("/mhstatus")) {
+      // متابعة الفيديو وإرساله مباشرة
+      const commandParts = input.trim().split(" ").filter(Boolean);
+      if (commandParts[0]?.split("@")[0] === "/mhstatus") {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
           return new Response("OK");
         }
 
-        const projectId = input.slice("/mhstatus".length).trim();
+        const projectId = commandParts.slice(1).join(" ");
 
         if (!projectId) {
-          await sendMessage(
-            env,
-            chatId,
-            "اكتب الأمر هكذا:\n/mhstatus PROJECT_ID"
-          );
+          await sendMessage(env, chatId, "اكتب الأمر هكذا:\n/mhstatus PROJECT_ID");
           return new Response("OK");
         }
 
         try {
           const result = await getMagicHourVideoStatus(env, projectId);
-          await sendMessage(env, chatId, formatMagicHourStatus(result));
+          const videoUrl = findMagicHourVideoUrl(result);
+
+          if (videoUrl) {
+            try {
+              await telegram(env, "sendVideo", {
+                chat_id: chatId,
+                video: videoUrl,
+                caption: "🎬 فيديو Creator X جاهز"
+              });
+            } catch (sendError) {
+              await sendMessage(
+                env,
+                chatId,
+                "تعذر إرسال الفيديو كملف، هذا رابط المشاهدة:\n" + videoUrl
+              );
+            }
+          } else {
+            await sendMessage(env, chatId, formatMagicHourStatus(result));
+          }
         } catch (error) {
           await sendMessage(
             env,
@@ -422,10 +418,7 @@ export default {
         return new Response("OK");
       }
 
-      // =========================================
-      // Creator X: القائمة الرئيسية
-      // =========================================
-
+      // القائمة الرئيسية
       if (input === "/start" || input === "/menu") {
         await telegram(env, "sendMessage", {
           chat_id: chatId,
@@ -461,11 +454,7 @@ export default {
         const prompt = input.slice(7).trim();
 
         if (!prompt) {
-          await sendMessage(
-            env,
-            chatId,
-            "اكتب /script وبعدها فكرة الفيديو."
-          );
+          await sendMessage(env, chatId, "اكتب /script وبعدها فكرة الفيديو.");
         } else {
           await generateScript(env, chatId, prompt);
         }
@@ -624,7 +613,6 @@ async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
   );
 }
 
-// Gemini
 async function generateGemini(env, systemPrompt, prompt, maxTokens) {
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
@@ -663,7 +651,6 @@ async function generateGemini(env, systemPrompt, prompt, maxTokens) {
   return answer;
 }
 
-// OpenAI / Groq / OpenRouter
 async function openAICompatible(
   endpoint, apiKey, model, systemPrompt, prompt, maxTokens
 ) {
@@ -701,10 +688,7 @@ async function openAICompatible(
   return String(answer).trim();
 }
 
-// ================================================
 // كتابة السكريبت
-// ================================================
-
 async function generateScript(env, chatId, prompt) {
   await sendMessage(env, chatId, "⏳ جاري كتابة السكريبت...");
 
@@ -731,10 +715,7 @@ async function generateScript(env, chatId, prompt) {
   }
 }
 
-// ================================================
 // خطة إنتاج الفيديو
-// ================================================
-
 async function generateProduction(env, chatId, prompt) {
   await sendMessage(env, chatId, "🎬 جاري تجهيز خطة الإنتاج...");
 
@@ -770,7 +751,6 @@ async function generateProduction(env, chatId, prompt) {
   }
 }
 
-// تقسيم الرسائل الطويلة
 async function sendLongMessage(env, chatId, text) {
   const chunks = text.match(/[\s\S]{1,3900}/g) || ["لم يصل النص."];
 
@@ -779,10 +759,7 @@ async function sendLongMessage(env, chatId, text) {
   }
 }
 
-// ================================================
 // Telegram API
-// ================================================
-
 async function telegram(env, method, data) {
   if (!env.BOT_TOKEN) {
     throw new Error("BOT_TOKEN is missing");
@@ -813,10 +790,46 @@ async function sendMessage(env, chatId, text) {
   });
 }
 
-// ================================================
-// Magic Hour: فحص الحساب
-// ================================================
+// البحث عن رابط الفيديو داخل استجابة Magic Hour
+function findMagicHourVideoUrl(value, depth = 0) {
+  if (!value || depth > 8) return null;
 
+  if (typeof value === "string") {
+    const lower = value.toLowerCase();
+    const isVideo = [".mp4", ".mov", ".webm"].some(ext =>
+      lower.includes(ext)
+    );
+
+    return (value.startsWith("https://") || value.startsWith("http://")) && isVideo
+      ? value : null;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findMagicHourVideoUrl(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  if (typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (/video|download|output|url/i.test(key)) {
+        const found = findMagicHourVideoUrl(item, depth + 1);
+        if (found) return found;
+      }
+    }
+
+    for (const item of Object.values(value)) {
+      const found = findMagicHourVideoUrl(item, depth + 1);
+      if (found) return found;
+    }
+  }
+
+  return null;
+}
+
+// Magic Hour: فحص الحساب
 async function checkMagicHourAccount(env) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error(
@@ -851,10 +864,7 @@ async function checkMagicHourAccount(env) {
   };
 }
 
-// ================================================
 // Magic Hour: تقدير التكلفة
-// ================================================
-
 async function estimateMagicHourVideo(env) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error("MAGIC_HOUR_API_KEY غير موجود");
@@ -917,10 +927,7 @@ function isAutoReloadDisabled(value) {
   ].includes(String(value ?? "").trim().toLowerCase());
 }
 
-// ================================================
 // Magic Hour: إنشاء الفيديو
-// ================================================
-
 async function createMagicHourVideo(env, prompt, idempotencyKey) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error("MAGIC_HOUR_API_KEY غير موجود");
@@ -963,10 +970,7 @@ async function createMagicHourVideo(env, prompt, idempotencyKey) {
   return data;
 }
 
-// ================================================
 // Magic Hour: متابعة الفيديو
-// ================================================
-
 async function getMagicHourVideoStatus(env, projectId) {
   const response = await fetch(
     "https://api.magichour.ai/v1/video-projects/" +
