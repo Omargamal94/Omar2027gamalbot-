@@ -1,4 +1,3 @@
-
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
 const OPENAI_MODEL = "gpt-4.1-mini";
@@ -258,7 +257,7 @@ export default {
         await sendMessage(
           env,
           chatId,
-          "🔎 جاري تقدير تكلفة فيديو 5 ثوانٍ بدقة 480p..."
+          "🔎 جاري تقدير تكلفة فيديو 5 ثوانٍ بدقة 480p مع تفعيل الصوت..."
         );
 
         try {
@@ -267,7 +266,7 @@ export default {
           await sendMessage(
             env,
             chatId,
-            "✅ نتيجة تقدير Magic Hour\n\n" +
+            "✅ نتيجة تقدير Magic Hour (مع الصوت)\n\n" +
             JSON.stringify(estimate, null, 2).slice(0, 3000) +
             "\n\nلم يتم إنشاء فيديو أو خصم رصيد."
           );
@@ -340,6 +339,7 @@ export default {
               "\nالمدة: 5 ثوانٍ" +
               "\nالدقة: 480p" +
               "\nالنموذج: " + MH_MODEL +
+              "\nالصوت: مفعّل" +
               "\nالتكلفة التقديرية: " + cost +
               "\nالرصيد الحالي: " + balance +
               "\nAuto Reload: Disabled" +
@@ -1100,7 +1100,9 @@ async function estimateMagicHourVideo(env) {
   url.searchParams.set("end_seconds", String(MH_SECONDS));
   url.searchParams.set("model", MH_MODEL);
   url.searchParams.set("resolution", MH_RESOLUTION);
-  url.searchParams.set("audio", "false");
+
+  // التعديل الأول: تفعيل الصوت في تقدير التكلفة
+  url.searchParams.set("audio", "true");
 
   const response = await fetch(url.toString(), {
     method: "GET",
@@ -1172,7 +1174,10 @@ async function createMagicHourVideo(env, prompt, idempotencyKey) {
           prompt
         },
         aspect_ratio: "16:9",
-        audio: false,
+
+        // التعديل الثاني: تفعيل الصوت في إنشاء الفيديو
+        audio: true,
+
         model: MH_MODEL,
         name: "Creator X video",
         resolution: MH_RESOLUTION
