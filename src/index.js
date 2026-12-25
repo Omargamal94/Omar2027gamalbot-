@@ -1,3 +1,4 @@
+
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
 const OPENAI_MODEL = "gpt-4.1-mini";
@@ -6,6 +7,8 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MH_MODEL = "ltx-2.5";
 const MH_SECONDS = 5;
 const MH_RESOLUTION = "480p";
+const MH_AUDIO = true;
+const MH_DURATION_OPTIONS = [5, 4, 3, 2, 1];
 
 export default {
   async fetch(request, env, ctx) {
@@ -80,11 +83,17 @@ export default {
           }
 
           const confirmationText = q.message?.text || "";
+
           const promptMatch = confirmationText.match(
             /الوصف:\n([\s\S]*?)\nالمدة:/
           );
+
           const costMatch = confirmationText.match(
             /التكلفة التقديرية: (\d+(?:\.\d+)?)/
+          );
+
+          const durationMatch = confirmationText.match(
+            /المدة: (\d+) ثوانٍ/
           );
 
           const prompt = promptMatch?.[1]?.trim();
@@ -92,7 +101,14 @@ export default {
             ? Number(costMatch[1])
             : NaN;
 
-          if (!prompt || !Number.isFinite(approvedCost)) {
+          const approvedSeconds = durationMatch
+            ? Number(durationMatch[1])
+            : NaN;
+
+          if (!prompt ||
+              !Number.isFinite(approvedCost) ||
+              !Number.isInteger(approvedSeconds) ||
+              !MH_DURATION_OPTIONS.includes(approvedSeconds)) {
             await sendMessage(
               env,
               chatId,
@@ -110,7 +126,17 @@ export default {
               );
             }
 
-            const estimate = await estimateMagicHourVideo(env);
+            const balance = Number(account.credits);
+
+            if (!Number.isFinite(balance)) {
+              throw new Error("تعذر التحقق من الرصيد الحالي.");
+            }
+
+            const estimate = await estimateMagicHourVideo(
+              env,
+              approvedSeconds
+            );
+
             const currentCost = getEstimatedCredits(estimate);
 
             if (!Number.isFinite(currentCost) ||
@@ -120,9 +146,13 @@ export default {
               );
             }
 
-            if (!Number.isFinite(Number(account.credits)) ||
-                Number(account.credits) < currentCost) {
-              throw new Error("الرصيد غير كافٍ.");
+            if (balance < currentCost) {
+              throw new Error(
+                "الرصيد غير كافٍ. الرصيد الحالي: " +
+                balance +
+                " والتكلفة: " +
+                currentCost
+              );
             }
 
             await telegram(env, "editMessageText", {
@@ -134,7 +164,8 @@ export default {
             const result = await createMagicHourVideo(
               env,
               prompt,
-              q.id
+              q.id,
+              approvedSeconds
             );
 
             const projectId = result?.id;
@@ -150,6 +181,9 @@ export default {
               chatId,
               "✅ تم إرسال طلب الفيديو!\n\n" +
               "Project ID:\n" + projectId +
+              "\n\nالمدة: " + approvedSeconds + " ثوانٍ" +
+              "\nالتكلفة التي وافقت عليها: " + currentCost +
+              " كريدت" +
               "\n\nلمتابعة الفيديو استخدم:\n" +
               "/mhstatus " + projectId +
               "\n\nالرصيد المخصوم حسب رد الخدمة: " +
@@ -257,24 +291,64 @@ export default {
         await sendMessage(
           env,
           chatId,
-          "🔎 جاري تقدير تكلفة فيديو 5 ثوانٍ بدقة 480p مع تفعيل الصوت..."
+          "🔎 بفحص الرصيد وتجربة مدد الفيديو من 5 إلى ثانية واحدة...\n" +
+          "لن يتم إنشاء فيديو أو خصم رصيد."
         );
 
         try {
-          const estimate = await estimateMagicHourVideo(env);
+          const account = await checkMagicHourAccount(env);
 
-          await sendMessage(
+          if (!isAutoReloadDisabled(account.autoReload)) {
+            throw new Error(
+              "Auto Reload غير مؤكد أنه Disabled. توقفنا للحماية."
+            );
+          }
+
+          const balance = Number(account.credits);
+
+          if (!Number.isFinite(balance)) {
+            throw new Error("تعذر قراءة رصيد الحساب.");
+          }
+
+          const choice = await findAffordableVideoSettings(
             env,
-            chatId,
-            "✅ نتيجة تقدير Magic Hour (مع الصوت)\n\n" +
-            JSON.stringify(estimate, null, 2).slice(0, 3000) +
-            "\n\nلم يتم إنشاء فيديو أو خصم رصيد."
+            balance
           );
+
+          if (!choice) {
+            await sendMessage(
+              env,
+              chatId,
+              "❌ لا توجد مدة فيديو تناسب رصيدك الحالي.\n\n" +
+              "الرصيد: " + balance + " كريدت\n" +
+              "المدد التي تم اختبارها: 5 و4 و3 و2 و1 ثانية.\n" +
+              "الدقة: " + MH_RESOLUTION + "\n" +
+              "الصوت: مفعّل\n\n" +
+              "لم يتم إنشاء فيديو أو خصم رصيد."
+            );
+          } else {
+            await sendMessage(
+              env,
+              chatId,
+              "✅ تم العثور على إعداد يناسب رصيدك!\n\n" +
+              "المدة: " + choice.seconds + " ثوانٍ\n" +
+              "الدقة: " + MH_RESOLUTION + "\n" +
+              "النموذج: " + MH_MODEL + "\n" +
+              "الصوت: مفعّل\n" +
+              "التكلفة التقديرية: " + choice.credits + " كريدت\n" +
+              "رصيدك الحالي: " + balance + " كريدت\n" +
+              "المتبقي المتوقع: " + (balance - choice.credits) +
+              " كريدت\n\n" +
+              "لم يتم إنشاء فيديو أو خصم رصيد.\n" +
+              "لإنشاء الفيديو استخدم /mhcreate متبوعًا بالوصف."
+            );
+          }
         } catch (error) {
           await sendMessage(
             env,
             chatId,
-            "⚠️ تعذر حساب التكلفة:\n" + error.message
+            "⚠️ تعذر حساب التكلفة:\n" + error.message +
+            "\n\nلم يتم إنشاء فيديو أو خصم رصيد."
           );
         }
 
@@ -317,17 +391,22 @@ export default {
             );
           }
 
-          const estimate = await estimateMagicHourVideo(env);
-          const cost = getEstimatedCredits(estimate);
           const balance = Number(account.credits);
 
-          if (!Number.isFinite(cost) || cost <= 0) {
-            throw new Error("تعذر قراءة تكلفة الفيديو.");
+          if (!Number.isFinite(balance)) {
+            throw new Error("تعذر قراءة رصيد الحساب.");
           }
 
-          if (!Number.isFinite(balance) || balance < cost) {
+          const choice = await findAffordableVideoSettings(
+            env,
+            balance
+          );
+
+          if (!choice) {
             throw new Error(
-              "الرصيد غير كافٍ أو لم يمكن التحقق منه."
+              "لا توجد مدة فيديو حتى ثانية واحدة تناسب رصيدك الحالي (" +
+              balance +
+              " كريدت). لم يتم إنشاء فيديو أو خصم رصيد."
             );
           }
 
@@ -336,11 +415,11 @@ export default {
             text:
               "🎬 مراجعة طلب إنشاء الفيديو\n\n" +
               "الوصف:\n" + prompt +
-              "\nالمدة: 5 ثوانٍ" +
-              "\nالدقة: 480p" +
+              "\nالمدة: " + choice.seconds + " ثوانٍ" +
+              "\nالدقة: " + MH_RESOLUTION +
               "\nالنموذج: " + MH_MODEL +
               "\nالصوت: مفعّل" +
-              "\nالتكلفة التقديرية: " + cost +
+              "\nالتكلفة التقديرية: " + choice.credits +
               "\nالرصيد الحالي: " + balance +
               "\nAuto Reload: Disabled" +
               "\n\nهل توافق على إنشاء الفيديو وخصم الرصيد؟",
@@ -553,7 +632,7 @@ export default {
         "/voice لتحويل النص إلى تعليق صوتي.\n" +
         "/produce لإعداد خطة إنتاج.\n" +
         "/mhcheck لفحص حساب Magic Hour.\n" +
-        "/mhestimate لتقدير تكلفة الفيديو.\n" +
+        "/mhestimate لتقدير تكلفة الفيديو حسب الرصيد.\n" +
         "/mhcreate وصف الفيديو لطلب إنشائه.\n" +
         "/mhstatus PROJECT_ID لمتابعة الفيديو."
       );
@@ -1087,7 +1166,11 @@ async function checkMagicHourAccount(env) {
   };
 }
 
-async function estimateMagicHourVideo(env) {
+// ================================================
+// تقدير تكلفة الفيديو حسب المدة
+// ================================================
+
+async function estimateMagicHourVideo(env, seconds = MH_SECONDS) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error("MAGIC_HOUR_API_KEY غير موجود");
   }
@@ -1097,12 +1180,10 @@ async function estimateMagicHourVideo(env) {
   );
 
   url.searchParams.set("tool", "text-to-video");
-  url.searchParams.set("end_seconds", String(MH_SECONDS));
+  url.searchParams.set("end_seconds", String(seconds));
   url.searchParams.set("model", MH_MODEL);
   url.searchParams.set("resolution", MH_RESOLUTION);
-
-  // التعديل الأول: تفعيل الصوت في تقدير التكلفة
-  url.searchParams.set("audio", "true");
+  url.searchParams.set("audio", String(MH_AUDIO));
 
   const response = await fetch(url.toString(), {
     method: "GET",
@@ -1143,6 +1224,29 @@ function getEstimatedCredits(data) {
   return NaN;
 }
 
+// تجربة المدد من الأطول إلى الأقصر واختيار ما يناسب الرصيد
+async function findAffordableVideoSettings(env, balance) {
+  if (!Number.isFinite(balance) || balance <= 0) {
+    return null;
+  }
+
+  for (const seconds of MH_DURATION_OPTIONS) {
+    const estimate = await estimateMagicHourVideo(env, seconds);
+    const credits = getEstimatedCredits(estimate);
+
+    if (Number.isFinite(credits) &&
+        credits > 0 &&
+        credits <= balance) {
+      return {
+        seconds,
+        credits
+      };
+    }
+  }
+
+  return null;
+}
+
 function isAutoReloadDisabled(value) {
   return [
     "disabled",
@@ -1153,7 +1257,12 @@ function isAutoReloadDisabled(value) {
   ].includes(String(value ?? "").trim().toLowerCase());
 }
 
-async function createMagicHourVideo(env, prompt, idempotencyKey) {
+async function createMagicHourVideo(
+  env,
+  prompt,
+  idempotencyKey,
+  seconds = MH_SECONDS
+) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error("MAGIC_HOUR_API_KEY غير موجود");
   }
@@ -1169,15 +1278,12 @@ async function createMagicHourVideo(env, prompt, idempotencyKey) {
         "Idempotency-Key": String(idempotencyKey)
       },
       body: JSON.stringify({
-        end_seconds: MH_SECONDS,
+        end_seconds: seconds,
         style: {
           prompt
         },
         aspect_ratio: "16:9",
-
-        // التعديل الثاني: تفعيل الصوت في إنشاء الفيديو
-        audio: true,
-
+        audio: MH_AUDIO,
         model: MH_MODEL,
         name: "Creator X video",
         resolution: MH_RESOLUTION
