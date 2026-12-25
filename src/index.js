@@ -91,22 +91,23 @@ export default {
       const chatId = message.chat.id;
       const input = message.text.trim();
 
-      // فحص Magic Hour للمدير فقط - قراءة حساب دون خصم رصيد
+      // أوامر Magic Hour للمدير فقط
+      const isAdmin =
+        env.CREATOR_X_ADMIN_ID &&
+        String(chatId) === String(env.CREATOR_X_ADMIN_ID);
+
+      // فحص الحساب دون إنشاء فيديو
       if (input === "/mhcheck") {
-        if (!env.CREATOR_X_ADMIN_ID ||
-            String(chatId) !== String(env.CREATOR_X_ADMIN_ID)) {
+        if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
           return new Response("OK");
         }
 
-        await sendMessage(
-          env,
-          chatId,
-          "🔎 جاري فحص Magic Hour دون إنشاء فيديو أو خصم رصيد..."
-        );
+        await sendMessage(env, chatId, "🔎 جاري فحص حساب Magic Hour...");
 
         try {
           const result = await checkMagicHourAccount(env);
+
           await sendMessage(
             env,
             chatId,
@@ -121,6 +122,40 @@ export default {
             env,
             chatId,
             "⚠️ فشل فحص Magic Hour:\n" + String(error.message)
+          );
+        }
+
+        return new Response("OK");
+      }
+
+      // تقدير تكلفة الفيديو دون إنشاء مشروع
+      if (input === "/mhestimate") {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+
+        await sendMessage(
+          env,
+          chatId,
+          "🔎 جاري تقدير تكلفة فيديو 5 ثوانٍ بدقة 480p..."
+        );
+
+        try {
+          const estimate = await estimateMagicHourVideo(env);
+
+          await sendMessage(
+            env,
+            chatId,
+            "✅ نتيجة تقدير Magic Hour\n\n" +
+            JSON.stringify(estimate, null, 2).slice(0, 3000) +
+            "\n\nلم يتم إنشاء فيديو أو خصم رصيد."
+          );
+        } catch (error) {
+          await sendMessage(
+            env,
+            chatId,
+            "⚠️ تعذر حساب التكلفة:\n" + String(error.message)
           );
         }
 
@@ -200,7 +235,9 @@ export default {
         "أهلاً بك في Creator X 🚀\n" +
         "اكتب /start لعرض الخدمات.\n" +
         "/script لكتابة سكريبت.\n" +
-        "/produce لإعداد خطة إنتاج."
+        "/produce لإعداد خطة إنتاج.\n" +
+        "/mhcheck لفحص حساب Magic Hour (للمدير).\n" +
+        "/mhestimate لتقدير تكلفة الفيديو (للمدير)."
       );
 
       return new Response("OK");
@@ -495,7 +532,7 @@ async function sendMessage(env, chatId, text) {
 }
 
 // ================================================
-// Magic Hour: فحص الحساب فقط - لا ينشئ فيديو
+// Magic Hour: فحص الحساب فقط
 // ================================================
 
 async function checkMagicHourAccount(env) {
@@ -527,4 +564,41 @@ async function checkMagicHourAccount(env) {
       data?.auto_reload_status ??
       null
   };
+}
+
+// ================================================
+// Magic Hour: تقدير التكلفة دون إنشاء فيديو
+// ================================================
+
+async function estimateMagicHourVideo(env) {
+  if (!env.MAGIC_HOUR_API_KEY) {
+    throw new Error("MAGIC_HOUR_API_KEY غير موجود");
+  }
+
+  const url = new URL(
+    "https://api.magichour.ai/v1/estimate/video"
+  );
+
+  url.searchParams.set("tool", "text-to-video");
+  url.searchParams.set("end_seconds", "5");
+  url.searchParams.set("model", "ltx-2.5");
+  url.searchParams.set("resolution", "480p");
+
+  const response = await fetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${env.MAGIC_HOUR_API_KEY}`,
+      Accept: "application/json"
+    }
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(
+      data?.message || data?.error || `HTTP ${response.status}`
+    );
+  }
+
+  return data;
 }
