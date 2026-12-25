@@ -218,7 +218,6 @@ export default {
         env.CREATOR_X_ADMIN_ID &&
         String(chatId) === String(env.CREATOR_X_ADMIN_ID);
 
-      // فحص حساب Magic Hour
       if (input === "/mhcheck") {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
@@ -250,7 +249,6 @@ export default {
         return new Response("OK");
       }
 
-      // تقدير تكلفة الفيديو
       if (input === "/mhestimate") {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
@@ -284,7 +282,6 @@ export default {
         return new Response("OK");
       }
 
-      // طلب إنشاء فيديو
       if (input.startsWith("/mhcreate")) {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
@@ -373,7 +370,6 @@ export default {
         return new Response("OK");
       }
 
-      // متابعة الفيديو وإرساله مباشرة
       const commandParts = input.trim().split(" ").filter(Boolean);
 
       if (commandParts[0]?.split("@")[0] === "/mhstatus") {
@@ -425,7 +421,6 @@ export default {
         return new Response("OK");
       }
 
-      // القائمة الرئيسية
       if (input === "/start" || input === "/menu") {
         await telegram(env, "sendMessage", {
           chat_id: chatId,
@@ -457,7 +452,6 @@ export default {
         return new Response("OK");
       }
 
-      // التعليق الصوتي
       if (input.startsWith("/voice")) {
         const text = input.slice(6).trim();
 
@@ -468,26 +462,34 @@ export default {
             "اكتب /voice ثم النص المراد تحويله إلى تعليق صوتي."
           );
         } else {
-          await generateVoice(env, chatId, text);
+          ctx.waitUntil(
+            generateVoice(env, chatId, text).catch(async error => {
+              console.error("VOICE_BACKGROUND_ERROR", error);
+              await sendMessage(env, chatId, "⚠️ خطأ في الصوت: " + error.message);
+            })
+          );
         }
 
         return new Response("OK");
       }
 
-      // كتابة السكريبت
       if (input.startsWith("/script")) {
         const prompt = input.slice(7).trim();
 
         if (!prompt) {
           await sendMessage(env, chatId, "اكتب /script وبعدها فكرة الفيديو.");
         } else {
-          await generateScript(env, chatId, prompt);
+          ctx.waitUntil(
+            generateScript(env, chatId, prompt).catch(async error => {
+              console.error("SCRIPT_BACKGROUND_ERROR", error);
+              await sendMessage(env, chatId, "⚠️ خطأ في السكريبت: " + error.message);
+            })
+          );
         }
 
         return new Response("OK");
       }
 
-      // خطة الإنتاج - انتظار النتيجة وإرسالها مباشرة
       if (input.startsWith("/produce")) {
         const prompt = input.slice(8).trim();
 
@@ -498,7 +500,12 @@ export default {
             "اكتب /produce وبعدها فكرة الفيديو أو السكريبت."
           );
         } else {
-          await generateProduction(env, chatId, prompt);
+          ctx.waitUntil(
+            generateProduction(env, chatId, prompt).catch(async error => {
+              console.error("PRODUCTION_BACKGROUND_ERROR", error);
+              await sendMessage(env, chatId, "⚠️ خطأ في الإنتاج: " + error.message);
+            })
+          );
         }
 
         return new Response("OK");
@@ -507,18 +514,33 @@ export default {
       const replyText = message.reply_to_message?.text || "";
 
       if (replyText.includes("تحويله إلى تعليق صوتي")) {
-        await generateVoice(env, chatId, input);
+        ctx.waitUntil(
+          generateVoice(env, chatId, input).catch(async error => {
+            console.error("VOICE_BACKGROUND_ERROR", error);
+            await sendMessage(env, chatId, "⚠️ خطأ في الصوت: " + error.message);
+          })
+        );
         return new Response("OK");
       }
 
       if (replyText.includes("خطة إنتاج")) {
-        await generateProduction(env, chatId, input);
+        ctx.waitUntil(
+          generateProduction(env, chatId, input).catch(async error => {
+            console.error("PRODUCTION_BACKGROUND_ERROR", error);
+            await sendMessage(env, chatId, "⚠️ خطأ في الإنتاج: " + error.message);
+          })
+        );
         return new Response("OK");
       }
 
       if (replyText.includes("فكرة الفيديو") ||
           replyText.includes("الموضوع")) {
-        await generateScript(env, chatId, input);
+        ctx.waitUntil(
+          generateScript(env, chatId, input).catch(async error => {
+            console.error("SCRIPT_BACKGROUND_ERROR", error);
+            await sendMessage(env, chatId, "⚠️ خطأ في السكريبت: " + error.message);
+          })
+        );
         return new Response("OK");
       }
 
@@ -720,7 +742,6 @@ async function openAICompatible(
   return String(answer).trim();
 }
 
-// كتابة السكريبت
 async function generateScript(env, chatId, prompt) {
   await sendMessage(env, chatId, "⏳ جاري كتابة السكريبت...");
 
@@ -882,7 +903,6 @@ async function generateVoice(env, chatId, text) {
   }
 }
 
-// خطة إنتاج الفيديو
 async function generateProduction(env, chatId, prompt) {
   await sendMessage(env, chatId, "🎬 جاري تجهيز خطة الإنتاج...");
 
