@@ -1,6 +1,8 @@
 
 const GEMINI_MODEL = "gemini-2.5-flash";
-const FALLBACK_MODEL = "@cf/qwen/qwen3.8-27b";
+const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
+const OPENAI_MODEL = "gpt-4.1-mini";
+const GROQ_MODEL = "llama-3.3-70b-versatile";
 
 export default {
   async fetch(request, env) {
@@ -11,7 +13,10 @@ export default {
     }
 
     if (url.pathname === "/setup-webhook") {
-      if (!env.WEBHOOK_SECRET || url.searchParams.get("key") !== env.WEBHOOK_SECRET) {
+      if (
+        !env.WEBHOOK_SECRET ||
+        url.searchParams.get("key") !== env.WEBHOOK_SECRET
+      ) {
         return new Response("Unauthorized", { status: 401 });
       }
 
@@ -23,7 +28,10 @@ export default {
         });
         return Response.json(result);
       } catch (error) {
-        return Response.json({ ok: false, error: error.message }, { status: 500 });
+        return Response.json(
+          { ok: false, error: error.message },
+          { status: 500 }
+        );
       }
     }
 
@@ -31,7 +39,11 @@ export default {
       return new Response("Not found", { status: 404 });
     }
 
-    if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
+    if (
+      !env.WEBHOOK_SECRET ||
+      request.headers.get("X-Telegram-Bot-Api-Secret-Token") !==
+        env.WEBHOOK_SECRET
+    ) {
       return new Response("Unauthorized", { status: 401 });
     }
 
@@ -51,10 +63,10 @@ export default {
         const prompts = {
           production: "🎬 ابعت فكرة الفيديو أو السكريبت لتحويله إلى خطة إنتاج.",
           script: "✍️ ابعت فكرة الفيديو أو الموضوع اللي عايز تحوله لسكريبت.",
-          images: "🎨 توليد الصور الفعلي قيد التجهيز.",
-          videos: "🎬 توليد الفيديو الفعلي قيد التجهيز.",
-          voice: "🎙️ خدمة التعليق الصوتي قيد التجهيز.",
-          clone: "🧑‍💻 استنساخ الصوت قيد التجهيز.",
+          images: "🎨 توليد الصور يحتاج تفعيل وربط محرك الصور.",
+          videos: "🎬 توليد الفيديو يحتاج تفعيل وربط محرك الفيديو.",
+          voice: "🎙️ خدمة التعليق الصوتي تحتاج ربط محرك صوت.",
+          clone: "🧑‍💻 استنساخ الصوت يحتاج ربط خدمة متخصصة.",
           studio: "🎞️ الاستوديو الكامل قيد التطوير."
         };
 
@@ -67,7 +79,11 @@ export default {
             reply_markup: { force_reply: true, selective: true }
           });
         } else {
-          await sendMessage(env, chatId, prompts[data] || "الخدمة غير متاحة حاليًا.");
+          await sendMessage(
+            env,
+            chatId,
+            prompts[data] || "الخدمة غير متاحة حاليًا."
+          );
         }
 
         return new Response("OK");
@@ -82,7 +98,10 @@ export default {
       if (input === "/start" || input === "/menu") {
         await telegram(env, "sendMessage", {
           chat_id: chatId,
-          text: "🚀 أهلاً بك في Creator X!\n\nاستوديو صناعة المحتوى بالذكاء الاصطناعي.\nاختار الخدمة:",
+          text:
+            "🚀 أهلاً بك في Creator X!\n\n" +
+            "استوديو صناعة المحتوى بالذكاء الاصطناعي.\n" +
+            "اختار الخدمة:",
           reply_markup: {
             inline_keyboard: [
               [
@@ -106,6 +125,7 @@ export default {
 
       if (input.startsWith("/script")) {
         const prompt = input.slice(7).trim();
+
         if (!prompt) {
           await sendMessage(env, chatId, "اكتب /script وبعدها فكرة الفيديو.");
         } else {
@@ -116,8 +136,13 @@ export default {
 
       if (input.startsWith("/produce")) {
         const prompt = input.slice(8).trim();
+
         if (!prompt) {
-          await sendMessage(env, chatId, "اكتب /produce وبعدها فكرة الفيديو أو السكريبت.");
+          await sendMessage(
+            env,
+            chatId,
+            "اكتب /produce وبعدها فكرة الفيديو أو السكريبت."
+          );
         } else {
           await generateProduction(env, chatId, prompt);
         }
@@ -131,17 +156,24 @@ export default {
         return new Response("OK");
       }
 
-      if (replyText.includes("فكرة الفيديو") || replyText.includes("الموضوع")) {
+      if (
+        replyText.includes("فكرة الفيديو") ||
+        replyText.includes("الموضوع")
+      ) {
         await generateScript(env, chatId, input);
         return new Response("OK");
       }
 
-      await sendMessage(env, chatId,
-        "أهلاً بك في Creator X 🚀\nاكتب /start لعرض الخدمات.\n/script لكتابة سكريبت.\n/produce لإعداد خطة إنتاج."
+      await sendMessage(
+        env,
+        chatId,
+        "أهلاً بك في Creator X 🚀\n" +
+        "اكتب /start لعرض الخدمات.\n" +
+        "/script لكتابة سكريبت.\n" +
+        "/produce لإعداد خطة إنتاج."
       );
 
       return new Response("OK");
-
     } catch (error) {
       console.error("TELEGRAM_ERROR", error?.stack || error?.message || error);
       return new Response("OK");
@@ -149,93 +181,218 @@ export default {
   }
 };
 
-// Gemini مع إعادة المحاولة ومحرك احتياطي
-async function generateWithAI(env, systemPrompt, prompt, maxOutputTokens) {
-  let geminiError = "";
+// --------------------------------------------------
+// محركات الذكاء الاصطناعي
+// --------------------------------------------------
 
-  if (env.GEMINI_API_KEY) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": env.GEMINI_API_KEY
-            },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: [{ role: "user", parts: [{ text: prompt }] }],
-              generationConfig: { maxOutputTokens }
-            })
-          }
-        );
+async function generateWithAI(env, systemPrompt, prompt, maxTokens) {
+  const errors = [];
 
-        const data = await response.json();
+  // OpenAI: لا يعمل إلا بموافقة صريحة من إعداد Cloudflare.
+  if (
+    env.OPENAI_API_ENABLED === "YES" &&
+    env.OPENAI_API_KEY
+  ) {
+    try {
+      const result = await openAICompatible(
+        "https://api.openai.com/v1/chat/completions",
+        env.OPENAI_API_KEY,
+        env.OPENAI_MODEL || OPENAI_MODEL,
+        systemPrompt,
+        prompt,
+        maxTokens
+      );
 
-        if (response.ok) {
-          const answer = (data?.candidates?.[0]?.content?.parts || [])
-            .map(part => part.text || "")
-            .join("")
-            .trim();
-
-          if (answer) return answer;
-          geminiError = "Gemini رجع استجابة فارغة.";
-        } else {
-          geminiError = data?.error?.message || response.statusText;
-        }
-
-        const temporary =
-          response.status === 429 ||
-          response.status === 503 ||
-          /high demand|overloaded|temporarily unavailable|try again later/i.test(geminiError);
-
-        if (!temporary) break;
-      } catch (error) {
-        geminiError = error.message;
-      }
-
-      if (attempt === 0) {
-        await new Promise(resolve => setTimeout(resolve, 2000));
-      }
+      if (result) return result;
+    } catch (e) {
+      errors.push("OpenAI: " + e.message);
     }
-  } else {
-    geminiError = "GEMINI_API_KEY غير موجود.";
   }
 
-  // المحرك الاحتياطي
+  // Gemini
+  if (env.GEMINI_API_KEY) {
+    try {
+      const result = await generateGemini(
+        env,
+        systemPrompt,
+        prompt,
+        maxTokens
+      );
+
+      if (result) return result;
+    } catch (e) {
+      errors.push("Gemini: " + e.message);
+    }
+  }
+
+  // Groq
+  if (env.GROQ_API_KEY) {
+    try {
+      const result = await openAICompatible(
+        "https://api.groq.com/openai/v1/chat/completions",
+        env.GROQ_API_KEY,
+        env.GROQ_MODEL || GROQ_MODEL,
+        systemPrompt,
+        prompt,
+        maxTokens
+      );
+
+      if (result) return result;
+    } catch (e) {
+      errors.push("Groq: " + e.message);
+    }
+  }
+
+  // OpenRouter: اسم الموديل يحدد من إعداد Cloudflare.
+  if (env.OPENROUTER_API_KEY && env.OPENROUTER_MODEL) {
+    try {
+      const result = await openAICompatible(
+        "https://openrouter.ai/api/v1/chat/completions",
+        env.OPENROUTER_API_KEY,
+        env.OPENROUTER_MODEL,
+        systemPrompt,
+        prompt,
+        maxTokens
+      );
+
+      if (result) return result;
+    } catch (e) {
+      errors.push("OpenRouter: " + e.message);
+    }
+  }
+
+  // Cloudflare Workers AI
   if (env.AI) {
-    const fallback = await env.AI.run(FALLBACK_MODEL, {
+    try {
+      const result = await env.AI.run(QWEN_MODEL, {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: prompt }
+        ],
+        max_tokens: maxTokens,
+        chat_template_kwargs: { enable_thinking: false }
+      });
+
+      const answer =
+        result?.choices?.[0]?.message?.content ||
+        result?.response ||
+        result?.output_text;
+
+      if (answer && String(answer).trim()) {
+        return String(answer).trim();
+      }
+
+      errors.push("Qwen: استجابة فارغة");
+    } catch (e) {
+      errors.push("Qwen: " + e.message);
+    }
+  }
+
+  throw new Error(
+    "تعذر التوليد من جميع المحركات:\n" + errors.join("\n")
+  );
+}
+
+// Gemini API
+async function generateGemini(env, systemPrompt, prompt, maxTokens) {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": env.GEMINI_API_KEY
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }]
+        },
+        contents: [
+          { role: "user", parts: [{ text: prompt }] }
+        ],
+        generationConfig: {
+          maxOutputTokens: maxTokens
+        }
+      })
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data?.error?.message || response.statusText);
+  }
+
+  const answer = (data?.candidates?.[0]?.content?.parts || [])
+    .map(part => part.text || "")
+    .join("")
+    .trim();
+
+  if (!answer) throw new Error("استجابة Gemini فارغة");
+
+  return answer;
+}
+
+// واجهة موحدة لـ OpenAI وGroq وOpenRouter
+async function openAICompatible(
+  endpoint,
+  apiKey,
+  model,
+  systemPrompt,
+  prompt,
+  maxTokens
+) {
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: prompt }
       ],
-      max_tokens: maxOutputTokens,
-      chat_template_kwargs: { enable_thinking: false }
-    });
+      max_tokens: maxTokens,
+      temperature: 0.7
+    })
+  });
 
-    const answer =
-      fallback?.choices?.[0]?.message?.content ||
-      fallback?.response ||
-      fallback?.output_text;
+  const data = await response.json();
 
-    if (answer && String(answer).trim()) {
-      return "⚠️ Gemini مشغول حاليًا؛ تم استخدام المحرك الاحتياطي مؤقتًا.\n\n" + String(answer);
-    }
+  if (!response.ok) {
+    throw new Error(
+      data?.error?.message ||
+      data?.message ||
+      response.statusText
+    );
   }
 
-  throw new Error("تعذر التوليد. Gemini: " + geminiError);
+  const answer = data?.choices?.[0]?.message?.content;
+
+  if (!answer || !String(answer).trim()) {
+    throw new Error("المحرك رجع استجابة فارغة");
+  }
+
+  return String(answer).trim();
 }
 
+// --------------------------------------------------
 // كتابة السكريبت
+// --------------------------------------------------
+
 async function generateScript(env, chatId, prompt) {
   await sendMessage(env, chatId, "⏳ جاري كتابة السكريبت...");
 
   try {
     const answer = await generateWithAI(
       env,
-      "أنت كاتب محتوى محترف في Creator X. اكتب سكريبت فيديو احترافي باللهجة المصرية. ابدأ بهوك قوي، ثم مقدمة مشوقة، ثم تسلسل واضح للأحداث، ثم خاتمة مؤثرة. اجعل النص مناسبًا للتعليق الصوتي. أخرج السكريبت النهائي فقط.",
+      "أنت كاتب محتوى محترف في Creator X. " +
+      "اكتب سكريبت فيديو احترافي باللهجة المصرية. " +
+      "ابدأ بهوك قوي، ثم مقدمة مشوقة، ثم تسلسل واضح للأحداث، " +
+      "ثم خاتمة مؤثرة. اجعل النص مناسبًا للتعليق الصوتي. " +
+      "أخرج السكريبت النهائي فقط.",
       prompt,
       4000
     );
@@ -243,11 +400,18 @@ async function generateScript(env, chatId, prompt) {
     await sendLongMessage(env, chatId, answer);
   } catch (error) {
     console.error("SCRIPT_ERROR", error);
-    await sendMessage(env, chatId, "⚠️ خطأ في التوليد:\n" + String(error.message).slice(0, 700));
+    await sendMessage(
+      env,
+      chatId,
+      "⚠️ خطأ في التوليد:\n" + String(error.message).slice(0, 700)
+    );
   }
 }
 
+// --------------------------------------------------
 // خطة إنتاج الفيديو
+// --------------------------------------------------
+
 async function generateProduction(env, chatId, prompt) {
   await sendMessage(env, chatId, "🎬 جاري تجهيز خطة الإنتاج...");
 
@@ -259,7 +423,8 @@ async function generateProduction(env, chatId, prompt) {
 اكتب:
 1- عنوان جذاب ومدة الفيديو.
 2- ملخص الفكرة.
-3- المشاهد مرقمة، ولكل مشهد: المدة، وصف الصورة والكاميرا، التعليق الصوتي، النص على الشاشة، المؤثرات الصوتية، والانتقال.
+3- المشاهد مرقمة، ولكل مشهد: المدة، وصف الصورة والكاميرا،
+التعليق الصوتي، النص على الشاشة، المؤثرات الصوتية، والانتقال.
 4- أسلوب الألوان والإضاءة.
 5- Prompt إنجليزي لتوليد صورة أو لقطة لكل مشهد.
 6- الأصول المطلوبة.
@@ -273,7 +438,12 @@ async function generateProduction(env, chatId, prompt) {
     await sendLongMessage(env, chatId, answer);
   } catch (error) {
     console.error("PRODUCTION_ERROR", error);
-    await sendMessage(env, chatId, "⚠️ تعذر تجهيز خطة الإنتاج:\n" + String(error.message).slice(0, 700));
+    await sendMessage(
+      env,
+      chatId,
+      "⚠️ تعذر تجهيز خطة الإنتاج:\n" +
+      String(error.message).slice(0, 700)
+    );
   }
 }
 
@@ -286,9 +456,11 @@ async function sendLongMessage(env, chatId, text) {
   }
 }
 
-// الاتصال بتليجرام
+// Telegram API
 async function telegram(env, method, data) {
-  if (!env.BOT_TOKEN) throw new Error("BOT_TOKEN is missing");
+  if (!env.BOT_TOKEN) {
+    throw new Error("BOT_TOKEN is missing");
+  }
 
   const response = await fetch(
     `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,
