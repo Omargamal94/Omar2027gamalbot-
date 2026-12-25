@@ -1,3 +1,4 @@
+
 const GEMINI_MODEL = "gemini-2.5-flash";
 const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
 const OPENAI_MODEL = "gpt-4.1-mini";
@@ -486,7 +487,7 @@ export default {
         return new Response("OK");
       }
 
-      // خطة الإنتاج - معالجة في الخلفية
+      // خطة الإنتاج - انتظار النتيجة وإرسالها مباشرة
       if (input.startsWith("/produce")) {
         const prompt = input.slice(8).trim();
 
@@ -497,21 +498,7 @@ export default {
             "اكتب /produce وبعدها فكرة الفيديو أو السكريبت."
           );
         } else {
-          ctx.waitUntil(
-            generateProduction(env, chatId, prompt).catch(async (error) => {
-              console.error("PRODUCTION_BACKGROUND_ERROR", error);
-              try {
-                await sendMessage(
-                  env,
-                  chatId,
-                  "⚠️ حصل خطأ أثناء تجهيز خطة الإنتاج: " +
-                  String(error.message || error).slice(0, 700)
-                );
-              } catch (sendError) {
-                console.error("PRODUCTION_NOTIFY_ERROR", sendError);
-              }
-            })
-          );
+          await generateProduction(env, chatId, prompt);
         }
 
         return new Response("OK");
@@ -525,21 +512,7 @@ export default {
       }
 
       if (replyText.includes("خطة إنتاج")) {
-        ctx.waitUntil(
-          generateProduction(env, chatId, input).catch(async (error) => {
-            console.error("PRODUCTION_BACKGROUND_ERROR", error);
-            try {
-              await sendMessage(
-                env,
-                chatId,
-                "⚠️ حصل خطأ أثناء تجهيز خطة الإنتاج: " +
-                String(error.message || error).slice(0, 700)
-              );
-            } catch (sendError) {
-              console.error("PRODUCTION_NOTIFY_ERROR", sendError);
-            }
-          })
-        );
+        await generateProduction(env, chatId, input);
         return new Response("OK");
       }
 
