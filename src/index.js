@@ -8,7 +8,7 @@ const MH_SECONDS = 5;
 const MH_RESOLUTION = "480p";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
@@ -486,7 +486,7 @@ export default {
         return new Response("OK");
       }
 
-      // خطة الإنتاج
+      // خطة الإنتاج - معالجة في الخلفية
       if (input.startsWith("/produce")) {
         const prompt = input.slice(8).trim();
 
@@ -497,7 +497,21 @@ export default {
             "اكتب /produce وبعدها فكرة الفيديو أو السكريبت."
           );
         } else {
-          await generateProduction(env, chatId, prompt);
+          ctx.waitUntil(
+            generateProduction(env, chatId, prompt).catch(async (error) => {
+              console.error("PRODUCTION_BACKGROUND_ERROR", error);
+              try {
+                await sendMessage(
+                  env,
+                  chatId,
+                  "⚠️ حصل خطأ أثناء تجهيز خطة الإنتاج: " +
+                  String(error.message || error).slice(0, 700)
+                );
+              } catch (sendError) {
+                console.error("PRODUCTION_NOTIFY_ERROR", sendError);
+              }
+            })
+          );
         }
 
         return new Response("OK");
@@ -511,7 +525,21 @@ export default {
       }
 
       if (replyText.includes("خطة إنتاج")) {
-        await generateProduction(env, chatId, input);
+        ctx.waitUntil(
+          generateProduction(env, chatId, input).catch(async (error) => {
+            console.error("PRODUCTION_BACKGROUND_ERROR", error);
+            try {
+              await sendMessage(
+                env,
+                chatId,
+                "⚠️ حصل خطأ أثناء تجهيز خطة الإنتاج: " +
+                String(error.message || error).slice(0, 700)
+              );
+            } catch (sendError) {
+              console.error("PRODUCTION_NOTIFY_ERROR", sendError);
+            }
+          })
+        );
         return new Response("OK");
       }
 
