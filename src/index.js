@@ -288,7 +288,7 @@ export default {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
           return new Response("OK");
-                 }
+                  }
 
         await sendMessage(env, chatId, "🔎 جاري فحص حساب Magic Hour...");
 
@@ -576,7 +576,295 @@ export default {
         if (!id) {
           await sendMessage(env, chatId, "اكتب: /rfstatus GENERATION_ID");
           return new Response("OK");
-                 }
+                  }
+
+        await sendMessage(env, chatId, "🔎 جاري فحص حساب Magic Hour...");
+
+        try {
+          const result = await checkMagicHourAccount(env);
+
+          await sendMessage(
+            env,
+            chatId,
+            "✅ نتيجة فحص Magic Hour\n" +
+            "الباقة: " + String(result.tier ?? "غير متاحة") + "\n" +
+            "الرصيد: " + String(result.credits ?? "غير متاح") + "\n" +
+            "Auto Reload: " + String(result.autoReload ?? "غير معروف") +
+            "\n\nلم يتم إنشاء فيديو أو خصم رصيد."
+          );
+        } catch (error) {
+          await sendMessage(
+            env,
+            chatId,
+            "⚠️ فشل فحص Magic Hour:\n" + error.message
+          );
+        }
+
+        return new Response("OK");
+      }
+
+      if (input === "/mhestimate") {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+
+        await sendMessage(
+          env,
+          chatId,
+          "🔎 بفحص الرصيد وتجربة مدد الفيديو من 5 إلى ثانية واحدة...\n" +
+          "لن يتم إنشاء فيديو أو خصم رصيد."
+        );
+
+        try {
+          const account = await checkMagicHourAccount(env);
+
+          assertFreeOnlyAccount(account);
+
+          const balance = Number(account.credits);
+
+          if (!Number.isFinite(balance)) {
+            throw new Error("تعذر قراءة رصيد الحساب.");
+          }
+
+          const choice = await findAffordableVideoSettings(
+            env,
+            balance
+          );
+
+          if (!choice) {
+            await sendMessage(
+              env,
+              chatId,
+              "❌ لا توجد مدة فيديو تناسب رصيدك الحالي.\n\n" +
+              "الرصيد: " + balance + " كريدت\n" +
+              "المدد التي تم اختبارها: 5 و4 و3 و2 و1 ثانية.\n" +
+              "الدقة: " + MH_RESOLUTION + "\n" +
+              "الصوت: مفعّل\n\n" +
+              "لم يتم إنشاء فيديو أو خصم رصيد."
+            );
+          } else {
+            await sendMessage(
+              env,
+              chatId,
+              "✅ تم العثور على إعداد يناسب رصيدك!\n\n" +
+              "المدة: " + choice.seconds + " ثوانٍ\n" +
+              "الدقة: " + MH_RESOLUTION + "\n" +
+              "النموذج: " + MH_MODEL + "\n" +
+              "الصوت: مفعّل\n" +
+              "التكلفة التقديرية: " + choice.credits + " كريدت\n" +
+              "رصيدك الحالي: " + balance + " كريدت\n" +
+              "المتبقي المتوقع: " + (balance - choice.credits) +
+              " كريدت\n\n" +
+              "لم يتم إنشاء فيديو أو خصم رصيد.\n" +
+              "لإنشاء الفيديو استخدم /mhcreate متبوعًا بالوصف."
+            );
+          }
+        } catch (error) {
+          await sendMessage(
+            env,
+            chatId,
+            "⚠️ تعذر حساب التكلفة:\n" + error.message +
+            "\n\nلم يتم إنشاء فيديو أو خصم رصيد."
+          );
+        }
+
+        return new Response("OK");
+      }
+
+      if (input.startsWith("/mhcreate")) {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+
+        const prompt = input.slice("/mhcreate".length).trim();
+
+        if (!prompt) {
+          await sendMessage(
+            env,
+            chatId,
+            "اكتب الأمر بهذا الشكل:\n\n" +
+            "/mhcreate وصف الفيديو باللغة الإنجليزية أو العربية"
+          );
+          return new Response("OK");
+        }
+
+        if (prompt.length > 1800) {
+          await sendMessage(
+            env,
+            chatId,
+            "وصف الفيديو طويل جدًا. اختصره إلى 1800 حرف."
+          );
+          return new Response("OK");
+        }
+
+        try {
+          const account = await checkMagicHourAccount(env);
+          assertFreeOnlyAccount(account);
+
+          const balance = Number(account.credits);
+
+          if (!Number.isFinite(balance)) {
+            throw new Error("تعذر قراءة رصيد الحساب.");
+          }
+
+          const choice = await findAffordableVideoSettings(
+            env,
+            balance
+          );
+
+          if (!choice) {
+            throw new Error(
+              "لا توجد مدة فيديو حتى ثانية واحدة تناسب رصيدك الحالي (" +
+              balance +
+              " كريدت). لم يتم إنشاء فيديو أو خصم رصيد."
+            );
+          }
+
+          await telegram(env, "sendMessage", {
+            chat_id: chatId,
+            text:
+              "🎬 مراجعة طلب إنشاء الفيديو\n\n" +
+              "الوصف:\n" + prompt +
+              "\nالمدة: " + choice.seconds + " ثوانٍ" +
+              "\nالدقة: " + MH_RESOLUTION +
+              "\nالنموذج: " + MH_MODEL +
+              "\nالصوت: مفعّل" +
+              "\nالتكلفة التقديرية: " + choice.credits +
+              "\nالرصيد الحالي: " + balance +
+              "\nAuto Reload: Disabled" +
+              "\n\nهل توافق على إنشاء الفيديو وخصم الرصيد؟",
+            reply_markup: {
+              inline_keyboard: [[
+                {
+                  text: "✅ موافق على الإنشاء",
+                  callback_data: "mh_confirm"
+                },
+                {
+                  text: "❌ إلغاء",
+                  callback_data: "mh_cancel"
+                }
+              ]]
+            }
+          });
+
+        } catch (error) {
+          await sendMessage(
+            env,
+            chatId,
+            "⚠️ لم يتم إرسال طلب إنشاء الفيديو:\n" +
+            error.message
+          );
+        }
+
+        return new Response("OK");
+      }
+
+      const commandParts = input.trim().split(" ").filter(Boolean);
+
+      if (commandParts[0]?.split("@")[0] === "/mhstatus") {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+
+        const projectId = commandParts.slice(1).join(" ");
+
+        if (!projectId) {
+          await sendMessage(
+            env,
+            chatId,
+            "اكتب الأمر هكذا:\n/mhstatus PROJECT_ID"
+          );
+          return new Response("OK");
+        }
+
+        try {
+          const result = await getMagicHourVideoStatus(env, projectId);
+          const videoUrl = findMagicHourVideoUrl(result);
+
+          if (videoUrl) {
+            try {
+              await telegram(env, "sendVideo", {
+                chat_id: chatId,
+                video: videoUrl,
+                caption: "🎬 فيديو Creator X جاهز"
+              });
+            } catch (sendError) {
+              await sendMessage(
+                env,
+                chatId,
+                "تعذر إرسال الفيديو كملف، هذا رابط المشاهدة:\n" + videoUrl
+              );
+            }
+          } else {
+            await sendMessage(env, chatId, formatMagicHourStatus(result));
+          }
+        } catch (error) {
+          await sendMessage(
+            env,
+            chatId,
+            "⚠️ تعذر فحص الفيديو:\n" + error.message
+          );
+        }
+
+        return new Response("OK");
+      }
+
+
+      if (input === "/rfbalance" || input === "/rfmodels") {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        try {
+          const path = input === "/rfbalance" ? "/account/balance" : "/models?type=text-to-video";
+          const data = await renderfulRequest(env, "GET", path);
+          await sendMessage(env, chatId, "✅ Renderful " + (input === "/rfbalance" ? "Balance" : "Text-to-Video Models") + ":\n" + JSON.stringify(data, null, 2).slice(0, 3500) + "\n\nلم يتم إنشاء فيديو أو خصم رصيد.");
+        } catch (error) {
+          await sendMessage(env, chatId, "⚠️ Renderful: " + error.message);
+        }
+        return new Response("OK");
+      }
+
+      if (input.startsWith("/rfcreate")) {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        const prompt = input.slice("/rfcreate".length).trim();
+        if (!prompt) {
+          await sendMessage(env, chatId, "اكتب: /rfcreate وصف الفيديو");
+          return new Response("OK");
+        }
+        try {
+          const models = await renderfulRequest(env, "GET", "/models?type=text-to-video");
+          const list = models?.models || models?.data?.models || models?.data || [];
+          const first = Array.isArray(list) ? list[0] : null;
+          const model = typeof first === "string" ? first : (first?.id || first?.model || first?.model_id);
+          if (!model) throw new Error("لم أستطع تحديد موديل text-to-video من قائمة Renderful. استخدم /rfmodels لمراجعة الموديلات.");
+          await telegram(env, "sendMessage", {
+            chat_id: chatId,
+            text: "🎬 تأكيد إنشاء فيديو عبر Renderful\n\nالموديل: " + model + "\nالوصف:\n" + prompt + "\n\nتنبيه: تكلفة هذا الموديل غير مؤكدة من API؛ قد يخصم رصيدًا. لن يُرسل الطلب إلا بعد موافقتك.",
+            reply_markup: { inline_keyboard: [[{ text: "✅ أوافق على الإرسال", callback_data: "rf_confirm" }, { text: "❌ إلغاء", callback_data: "mh_cancel" }]] }
+          });
+        } catch (error) {
+          await sendMessage(env, chatId, "⚠️ تعذر تجهيز Renderful: " + error.message);
+        }
+        return new Response("OK");
+      }
+
+      if (input.startsWith("/rfstatus")) {
+        if (!isAdmin) {
+          await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
+          return new Response("OK");
+        }
+        const id = input.slice("/rfstatus".length).trim();
+        if (!id) {
+          await sendMessage(env, chatId, "اكتب: /rfstatus GENERATION_ID");
+          return new Response("OK");
+                  }
         try {
           const data = await renderfulRequest(env, "GET", "/generations/" + encodeURIComponent(id));
           const job = data?.data || data;
@@ -859,6 +1147,7 @@ async function createShotstackTitleVideo(env, title) {
       aspectRatio: "16:9"
     }
   });
+}
 async function withTimeout(promise, ms, label = "operation") {
   let timer;
   try {
