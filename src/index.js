@@ -1,5 +1,5 @@
 
-const MODEL = "@cf/qwen/qwen3.8-27b";
+const GEMINI_MODEL = "gemini-3.8-flash";
 
 export default {
   async fetch(request, env) {
@@ -10,10 +10,7 @@ export default {
     }
 
     if (url.pathname === "/setup-webhook") {
-      if (
-        !env.WEBHOOK_SECRET ||
-        url.searchParams.get("key") !== env.WEBHOOK_SECRET
-      ) {
+      if (!env.WEBHOOK_SECRET || url.searchParams.get("key") !== env.WEBHOOK_SECRET) {
         return new Response("Unauthorized", { status: 401 });
       }
 
@@ -23,13 +20,9 @@ export default {
           secret_token: env.WEBHOOK_SECRET,
           allowed_updates: ["message", "callback_query"]
         });
-
         return Response.json(result);
       } catch (error) {
-        return Response.json(
-          { ok: false, error: error.message },
-          { status: 500 }
-        );
+        return Response.json({ ok: false, error: error.message }, { status: 500 });
       }
     }
 
@@ -37,17 +30,13 @@ export default {
       return new Response("Not found", { status: 404 });
     }
 
-    if (
-      request.headers.get("X-Telegram-Bot-Api-Secret-Token") !==
-      env.WEBHOOK_SECRET
-    ) {
+    if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
       return new Response("Unauthorized", { status: 401 });
     }
 
     try {
       const update = await request.json();
 
-      // التعامل مع الأزرار
       if (update.callback_query) {
         const q = update.callback_query;
         const chatId = q.message?.chat?.id;
@@ -58,61 +47,40 @@ export default {
 
         if (!chatId) return new Response("OK");
 
-        if (q.data === "production") {
+        const prompts = {
+          production: "🎬 ابعت فكرة الفيديو أو السكريبت لتحويله إلى خطة إنتاج.",
+          script: "✍️ ابعت فكرة الفيديو أو الموضوع اللي عايز تحوله لسكريبت.",
+          images: "🎨 توليد الصور الفعلي قيد التجهيز.",
+          videos: "🎬 توليد الفيديو الفعلي قيد التجهيز.",
+          voice: "🎙️ خدمة التعليق الصوتي قيد التجهيز.",
+          clone: "🧑‍💻 استنساخ الصوت قيد التجهيز.",
+          studio: "🎞️ الاستوديو الكامل قيد التطوير."
+        };
+
+        const data = q.data;
+        if (data === "production" || data === "script") {
           await telegram(env, "sendMessage", {
             chat_id: chatId,
-            text:
-              "🎬 ابعت فكرة الفيديو أو السكريبت الذي تريد تحويله إلى خطة إنتاج مشهدًا بمشهد.",
-            reply_markup: {
-              force_reply: true,
-              selective: true
-            }
-          });
-        } else if (q.data === "script") {
-          await telegram(env, "sendMessage", {
-            chat_id: chatId,
-            text: "✍️ ابعت فكرة الفيديو أو الموضوع اللي عايز تحوله لسكريبت.",
-            reply_markup: {
-              force_reply: true,
-              selective: true
-            }
+            text: prompts[data],
+            reply_markup: { force_reply: true, selective: true }
           });
         } else {
-          const messages = {
-            images: "🎨 خدمة توليد الصور قيد التجهيز.",
-            videos: "🎬 خدمة توليد الفيديو الفعلي قيد التجهيز.",
-            voice: "🎙️ خدمة الصوت قيد التجهيز.",
-            clone: "🧑‍💻 خدمة استنساخ الصوت قيد التجهيز.",
-            studio: "🎞️ الاستوديو الكامل قيد التطوير."
-          };
-
-          await sendMessage(
-            env,
-            chatId,
-            messages[q.data] || "الخدمة غير متاحة حاليًا."
-          );
+          await sendMessage(env, chatId, prompts[data] || "الخدمة غير متاحة حاليًا.");
         }
 
         return new Response("OK");
       }
 
       const message = update.message;
-
-      if (!message?.text) {
-        return new Response("OK");
-      }
+      if (!message?.text) return new Response("OK");
 
       const chatId = message.chat.id;
       const input = message.text.trim();
 
-      // القائمة الرئيسية
       if (input === "/start" || input === "/menu") {
         await telegram(env, "sendMessage", {
           chat_id: chatId,
-          text:
-            "🚀 أهلاً بك في Creator X!\n\n" +
-            "استوديو صناعة المحتوى بالذكاء الاصطناعي.\n" +
-            "اختار الخدمة:",
+          text: "🚀 أهلاً بك في Creator X!\n\nاستوديو صناعة المحتوى بالذكاء الاصطناعي.\nاختار الخدمة:",
           reply_markup: {
             inline_keyboard: [
               [
@@ -127,62 +95,41 @@ export default {
                 { text: "✍️ كتابة سكريبت", callback_data: "script" },
                 { text: "🎬 إنتاج فيديو", callback_data: "production" }
               ],
-              [
-                { text: "🎞️ الاستوديو", callback_data: "studio" }
-              ]
+              [{ text: "🎞️ الاستوديو", callback_data: "studio" }]
             ]
           }
         });
-
         return new Response("OK");
       }
 
-      // أمر إنتاج الفيديو
-      if (input.startsWith("/produce")) {
-        const prompt = input.slice("/produce".length).trim();
-
-        if (!prompt) {
-          await sendMessage(
-            env,
-            chatId,
-            "اكتب /produce وبعدها فكرة الفيديو أو الصق السكريبت."
-          );
-          return new Response("OK");
-        }
-
-        await generateProduction(env, chatId, prompt);
-        return new Response("OK");
-      }
-
-      // أمر كتابة السكريبت
       if (input.startsWith("/script")) {
-        const prompt = input.slice("/script".length).trim();
-
+        const prompt = input.slice(7).trim();
         if (!prompt) {
-          await sendMessage(
-            env,
-            chatId,
-            "اكتب /script وبعدها فكرة الفيديو."
-          );
-          return new Response("OK");
+          await sendMessage(env, chatId, "اكتب /script وبعدها فكرة الفيديو.");
+        } else {
+          await generateScript(env, chatId, prompt);
         }
-
-        await generateScript(env, chatId, prompt);
         return new Response("OK");
       }
 
-      // استقبال الرد على رسائل البوت
+      if (input.startsWith("/produce")) {
+        const prompt = input.slice(8).trim();
+        if (!prompt) {
+          await sendMessage(env, chatId, "اكتب /produce وبعدها فكرة الفيديو أو السكريبت.");
+        } else {
+          await generateProduction(env, chatId, prompt);
+        }
+        return new Response("OK");
+      }
+
       const replyText = message.reply_to_message?.text || "";
 
-      if (replyText.includes("خطة إنتاج مشهدًا بمشهد")) {
+      if (replyText.includes("خطة إنتاج")) {
         await generateProduction(env, chatId, input);
         return new Response("OK");
       }
 
-      if (
-        replyText.includes("ابعت فكرة الفيديو") ||
-        replyText.includes("اكتب فكرة الفيديو")
-      ) {
+      if (replyText.includes("فكرة الفيديو") || replyText.includes("الموضوع")) {
         await generateScript(env, chatId, input);
         return new Response("OK");
       }
@@ -190,180 +137,121 @@ export default {
       await sendMessage(
         env,
         chatId,
-        "أهلاً بك في Creator X 🚀\n\n" +
-        "اكتب /start لعرض الخدمات.\n" +
-        "اكتب /script لكتابة سكريبت.\n" +
-        "اكتب /produce لإعداد خطة إنتاج الفيديو."
+        "أهلاً بك في Creator X 🚀\nاكتب /start لعرض الخدمات.\n/script لكتابة سكريبت.\n/produce لإعداد خطة إنتاج."
       );
 
       return new Response("OK");
 
     } catch (error) {
-      console.error("TELEGRAM_ERROR_DETAILS", JSON.stringify({
-        name: error?.name,
-        message: error?.message,
-        stack: error?.stack
-      }));
-
+      console.error("TELEGRAM_ERROR", error?.stack || error?.message || error);
       return new Response("OK");
     }
   }
 };
 
-// توليد السكريبت
-async function generateScript(env, chatId, prompt) {
-  await sendMessage(
-    env,
-    chatId,
-    "⏳ جاري تجهيز السكريبت بالذكاء الاصطناعي..."
+// الاتصال بـ Gemini
+async function generateWithGemini(env, systemPrompt, prompt, maxOutputTokens) {
+  if (!env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY غير موجود في Cloudflare Secrets.");
+  }
+
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": env.GEMINI_API_KEY
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }]
+        },
+        contents: [{
+          role: "user",
+          parts: [{ text: prompt }]
+        }],
+        generationConfig: {
+          maxOutputTokens
+        }
+      })
+    }
   );
 
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      "Gemini API: " + (data?.error?.message || response.statusText)
+    );
+  }
+
+  const answer = (data?.candidates?.[0]?.content?.parts || [])
+    .map(part => part.text || "")
+    .join("")
+    .trim();
+
+  if (!answer) {
+    throw new Error("Gemini رجع استجابة فارغة.");
+  }
+
+  return answer;
+}
+
+// كتابة السكريبت
+async function generateScript(env, chatId, prompt) {
+  await sendMessage(env, chatId, "⏳ جاري كتابة السكريبت باستخدام Gemini...");
+
   try {
-    if (!env.AI) {
-      throw new Error("Workers AI binding is missing");
-    }
+    const answer = await generateWithGemini(
+      env,
+      "أنت كاتب محتوى محترف في Creator X. اكتب سكريبت فيديو احترافي باللهجة المصرية. ابدأ بهوك قوي، ثم مقدمة مشوقة، ثم تسلسل واضح للأحداث، ثم خاتمة مؤثرة. اجعل النص مناسبًا للتعليق الصوتي. أخرج السكريبت النهائي فقط.",
+      prompt,
+      4000
+    );
 
-    const result = await env.AI.run(MODEL, {
-      messages: [
-        {
-          role: "system",
-          content:
-            "أنت كاتب محتوى محترف في Creator X. " +
-            "اكتب سكريبت فيديو احترافي باللهجة المصرية. " +
-            "ابدأ بهوك قوي يجذب الانتباه، ثم مقدمة مشوقة، " +
-            "ثم تسلسل واضح للأحداث، ثم خاتمة مؤثرة. " +
-            "اجعل النص مناسبًا للتعليق الصوتي والتصوير. " +
-            "أخرج السكريبت النهائي فقط دون شرح."
-        },
-        {
-          role: "user",
-          content: prompt
-        }
-      ],
-      max_tokens: 1800,
-      chat_template_kwargs: {
-        enable_thinking: false
-      }
-    });
-
-    const answer =
-      result?.choices?.[0]?.message?.content ||
-      result?.response ||
-      result?.output_text;
-
-    if (!answer || !String(answer).trim()) {
-      throw new Error(
-        "AI returned no final text: " +
-        JSON.stringify(result).slice(0, 1500)
-      );
-    }
-
-    await sendLongMessage(env, chatId, String(answer));
+    await sendLongMessage(env, chatId, answer);
 
   } catch (error) {
-    console.error("AI_ERROR_DETAILS", JSON.stringify({
-      name: error?.name,
-      message: error?.message,
-      cause: error?.cause,
-      stack: error?.stack
-    }));
-
-    await sendMessage(
-      env,
-      chatId,
-      "⚠️ خطأ الذكاء الاصطناعي:\n" +
-      String(error?.message || error).slice(0, 500)
-    );
+    console.error("SCRIPT_ERROR", error);
+    await sendMessage(env, chatId, "⚠️ خطأ في Gemini:\n" + String(error.message).slice(0, 700));
   }
 }
 
-// إعداد خطة إنتاج الفيديو مشهدًا بمشهد
+// خطة إنتاج الفيديو
 async function generateProduction(env, chatId, prompt) {
-  await sendMessage(
-    env,
-    chatId,
-    "🎬 جاري تجهيز خطة الإنتاج والمشاهد..."
-  );
+  await sendMessage(env, chatId, "🎬 جاري تجهيز خطة الإنتاج باستخدام Gemini...");
 
   try {
-    if (!env.AI) {
-      throw new Error("Workers AI binding is missing");
-    }
+    const answer = await generateWithGemini(
+      env,
+      `أنت مخرج ومنتج وثائقي محترف في Creator X.
+حوّل الفكرة إلى خطة إنتاج عملية باللغة العربية المصرية.
+اكتب:
+1- عنوان جذاب ومدة الفيديو.
+2- ملخص الفكرة.
+3- المشاهد مرقمة، ولكل مشهد: المدة، وصف الصورة والكاميرا، التعليق الصوتي، النص على الشاشة، المؤثرات الصوتية، والانتقال.
+4- أسلوب الألوان والإضاءة.
+5- Prompt إنجليزي لتوليد صورة أو لقطة لكل مشهد.
+6- الأصول المطلوبة.
+7- تعليمات المونتاج.
+8- تدقيق الحقائق وفصل الحقائق عن النظريات.
+لا تدّع أنك أنشأت فيديو أو صورة أو صوتًا. المطلوب خطة إنتاج فقط.`,
+      prompt,
+      6000
+    );
 
-    const result = await env.AI.run(MODEL, {
-      messages: [
-        {
-          role: "system",
-          content:
-            "أنت مخرج ومنتج محتوى وثائقي محترف في Creator X. " +
-            "حوّل الفكرة أو السكريبت إلى ملف إنتاج عملي جاهز للتنفيذ، باللهجة المصرية. " +
-            "اكتب بالعربية وبترتيب واضح:\n\n" +
-
-            "1) عنوان جذاب ومدة مقترحة للفيديو.\n" +
-            "2) ملخص الفكرة ورسالتها.\n" +
-            "3) قائمة المشاهد مرقمة. لكل مشهد اكتب:\n" +
-            "- مدة المشهد.\n" +
-            "- وصف الصورة والكادر وحركة الكاميرا.\n" +
-            "- نص التعليق الصوتي.\n" +
-            "- النص الظاهر على الشاشة.\n" +
-            "- المؤثرات الصوتية والموسيقى.\n" +
-            "- الانتقال للمشهد التالي.\n\n" +
-
-            "4) وصف بصري موحد للألوان والإضاءة والأسلوب.\n" +
-            "5) اكتب prompt باللغة الإنجليزية لتوليد صورة أو لقطة لكل مشهد، " +
-            "مع تجنب كتابة نصوص داخل الصورة.\n" +
-            "6) قائمة الأصول المطلوبة: صور وفيديوهات أرشيفية ومؤثرات وموسيقى.\n" +
-            "7) تعليمات المونتاج والإيقاع وتوقيت القطع.\n" +
-            "8) تدقيق الحقائق: افصل الحقائق المعروفة عن النظريات، " +
-            "ولا تخترع تواريخ أو أسماء أو اقتباسات أو مصادر. " +
-            "إذا كانت المعلومة غير مؤكدة فاكتب (تحتاج تحققًا).\n\n" +
-
-            "اجعل الخطة مفصلة وعملية وقابلة للتنفيذ. " +
-            "لا تدّعِ أنك أنشأت ملف فيديو أو صورًا أو صوتًا؛ " +
-            "المطلوب خطة إنتاج فقط."
-        },
-        {
-          role: "user",
-          content: prompt
-        }
-      ],
-      max_tokens: 2400,
-      chat_template_kwargs: {
-        enable_thinking: false
-      }
-    });
-
-    const answer =
-      result?.choices?.[0]?.message?.content ||
-      result?.response ||
-      result?.output_text;
-
-    if (!answer || !String(answer).trim()) {
-      throw new Error(
-        "AI returned no production plan: " +
-        JSON.stringify(result).slice(0, 1200)
-      );
-    }
-
-    await sendLongMessage(env, chatId, String(answer));
+    await sendLongMessage(env, chatId, answer);
 
   } catch (error) {
-    console.error("PRODUCTION_ERROR", error?.message || error);
-
-    await sendMessage(
-      env,
-      chatId,
-      "⚠️ تعذر تجهيز خطة الإنتاج:\n" +
-      String(error?.message || error).slice(0, 400)
-    );
+    console.error("PRODUCTION_ERROR", error);
+    await sendMessage(env, chatId, "⚠️ تعذر تجهيز خطة الإنتاج:\n" + String(error.message).slice(0, 700));
   }
 }
 
 // تقسيم الرسائل الطويلة
 async function sendLongMessage(env, chatId, text) {
-  const chunks = text.match(/[\s\S]{1,3900}/g) || [
-    "لم يصل النص."
-  ];
+  const chunks = text.match(/[\s\S]{1,3900}/g) || ["لم يصل النص."];
 
   for (const chunk of chunks) {
     await sendMessage(env, chatId, chunk);
@@ -380,9 +268,7 @@ async function telegram(env, method, data) {
     `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data)
     }
   );
@@ -390,9 +276,7 @@ async function telegram(env, method, data) {
   const result = await response.json();
 
   if (!response.ok || !result.ok) {
-    throw new Error(
-      result.description || "Telegram API error"
-    );
+    throw new Error(result.description || "Telegram API error");
   }
 
   return result;
