@@ -1,4 +1,3 @@
-
 const GEMINI_MODEL = "gemini-2.5-flash";
 const QWEN_MODEL = "@cf/qwen/qwen3.8-27b";
 const OPENAI_MODEL = "gpt-4.1-mini";
@@ -179,14 +178,16 @@ export default {
           videos:
             "🎬 استخدم الأمر /mhcreate متبوعًا بوصف الفيديو لإنشاء فيديو.",
           voice:
-            "🎙️ خدمة التعليق الصوتي تحتاج ربط محرك صوت.",
+            "🎙️ ابعت النص الذي تريد تحويله إلى تعليق صوتي.",
           clone:
             "🧑‍💻 استنساخ الصوت يحتاج ربط خدمة متخصصة.",
           studio:
             "🎞️ الاستوديو الكامل قيد التطوير."
         };
 
-        if (data === "production" || data === "script") {
+        if (data === "production" ||
+            data === "script" ||
+            data === "voice") {
           await telegram(env, "sendMessage", {
             chat_id: chatId,
             text: prompts[data],
@@ -373,6 +374,7 @@ export default {
 
       // متابعة الفيديو وإرساله مباشرة
       const commandParts = input.trim().split(" ").filter(Boolean);
+
       if (commandParts[0]?.split("@")[0] === "/mhstatus") {
         if (!isAdmin) {
           await sendMessage(env, chatId, "هذا الأمر مخصص لمدير البوت فقط.");
@@ -382,7 +384,11 @@ export default {
         const projectId = commandParts.slice(1).join(" ");
 
         if (!projectId) {
-          await sendMessage(env, chatId, "اكتب الأمر هكذا:\n/mhstatus PROJECT_ID");
+          await sendMessage(
+            env,
+            chatId,
+            "اكتب الأمر هكذا:\n/mhstatus PROJECT_ID"
+          );
           return new Response("OK");
         }
 
@@ -450,6 +456,24 @@ export default {
         return new Response("OK");
       }
 
+      // التعليق الصوتي
+      if (input.startsWith("/voice")) {
+        const text = input.slice(6).trim();
+
+        if (!text) {
+          await sendMessage(
+            env,
+            chatId,
+            "اكتب /voice ثم النص المراد تحويله إلى تعليق صوتي."
+          );
+        } else {
+          await generateVoice(env, chatId, text);
+        }
+
+        return new Response("OK");
+      }
+
+      // كتابة السكريبت
       if (input.startsWith("/script")) {
         const prompt = input.slice(7).trim();
 
@@ -462,6 +486,7 @@ export default {
         return new Response("OK");
       }
 
+      // خطة الإنتاج
       if (input.startsWith("/produce")) {
         const prompt = input.slice(8).trim();
 
@@ -480,6 +505,11 @@ export default {
 
       const replyText = message.reply_to_message?.text || "";
 
+      if (replyText.includes("تحويله إلى تعليق صوتي")) {
+        await generateVoice(env, chatId, input);
+        return new Response("OK");
+      }
+
       if (replyText.includes("خطة إنتاج")) {
         await generateProduction(env, chatId, input);
         return new Response("OK");
@@ -497,6 +527,7 @@ export default {
         "أهلاً بك في Creator X 🚀\n" +
         "اكتب /start لعرض الخدمات.\n" +
         "/script لكتابة سكريبت.\n" +
+        "/voice لتحويل النص إلى تعليق صوتي.\n" +
         "/produce لإعداد خطة إنتاج.\n" +
         "/mhcheck لفحص حساب Magic Hour.\n" +
         "/mhestimate لتقدير تكلفة الفيديو.\n" +
@@ -715,6 +746,141 @@ async function generateScript(env, chatId, prompt) {
   }
 }
 
+// ================================================
+// Gemini TTS - التعليق الصوتي
+// ================================================
+
+async function generateVoice(env, chatId, text) {
+  if (!env.GEMINI_API_KEY) {
+    await sendMessage(
+      env,
+      chatId,
+      "⚠️ مفتاح GEMINI_API_KEY غير موجود في Cloudflare Secrets."
+    );
+    return;
+  }
+
+  if (text.length > 3000) {
+    await sendMessage(
+      env,
+      chatId,
+      "النص طويل. قسّمه إلى مقاطع لا تتجاوز 3000 حرف."
+    );
+    return;
+  }
+
+  await sendMessage(env, chatId, "🎙️ جاري إنشاء التعليق الصوتي...");
+
+  try {
+    const response = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": env.GEMINI_API_KEY
+        },
+        body: JSON.stringify({
+          model: "gemini-3.8-flash-tts",
+          input: [{
+            type: "user_input",
+            content: [{
+              type: "text",
+              text: text,
+              annotations: [{
+                type: "speech_metadata",
+                style:
+                  "Egyptian Arabic documentary narrator. " +
+                  "Deep mature masculine voice, calm, mysterious, " +
+                  "cinematic delivery, clear pronunciation, measured pace."
+              }]
+            }]
+          }],
+          response_format: {
+            type: "audio"
+          },
+          generation_config: {
+            speech_config: [
+              {
+                voice: env.GEMINI_TTS_VOICE || "Algenib"
+              }
+            ]
+          }
+        })
+      }
+    );
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error?.message || "Gemini TTS HTTP " + response.status
+      );
+    }
+
+    const audioData = data?.steps
+      ?.filter(step => step.type === "model_output")
+      ?.flatMap(step => step.content || [])
+      ?.filter(item => item.type === "audio")
+      ?.at(-1)?.data;
+
+    if (!audioData) {
+      throw new Error("Gemini لم يُرجع ملفًا صوتيًا.");
+    }
+
+    const binary = atob(audioData);
+    const bytes = new Uint8Array(binary.length);
+
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    const form = new FormData();
+    form.append("chat_id", String(chatId));
+    form.append("title", "Creator X Voiceover");
+    form.append("performer", "Creator X");
+    form.append(
+      "audio",
+      new Blob([bytes], { type: "audio/wav" }),
+      "creator-x-voice.wav"
+    );
+
+    const sent = await fetch(
+      "https://api.telegram.org/bot" +
+      env.BOT_TOKEN +
+      "/sendAudio",
+      {
+        method: "POST",
+        body: form
+      }
+    );
+
+    const sentData = await sent.json().catch(() => ({}));
+
+    if (!sent.ok || !sentData.ok) {
+      throw new Error(
+        sentData.description || "تعذر إرسال الملف الصوتي."
+      );
+    }
+
+    await sendMessage(
+      env,
+      chatId,
+      "✅ تم إنشاء التعليق الصوتي وإرساله كملف WAV."
+    );
+
+  } catch (error) {
+    console.error("VOICE_ERROR", error);
+
+    await sendMessage(
+      env,
+      chatId,
+      "⚠️ تعذر إنشاء الصوت:\n" +
+      String(error.message).slice(0, 800)
+    );
+  }
+}
+
 // خطة إنتاج الفيديو
 async function generateProduction(env, chatId, prompt) {
   await sendMessage(env, chatId, "🎬 جاري تجهيز خطة الإنتاج...");
@@ -742,6 +908,7 @@ async function generateProduction(env, chatId, prompt) {
     await sendLongMessage(env, chatId, answer);
   } catch (error) {
     console.error("PRODUCTION_ERROR", error);
+
     await sendMessage(
       env,
       chatId,
@@ -759,7 +926,10 @@ async function sendLongMessage(env, chatId, text) {
   }
 }
 
+// ================================================
 // Telegram API
+// ================================================
+
 async function telegram(env, method, data) {
   if (!env.BOT_TOKEN) {
     throw new Error("BOT_TOKEN is missing");
@@ -790,7 +960,10 @@ async function sendMessage(env, chatId, text) {
   });
 }
 
-// البحث عن رابط الفيديو داخل استجابة Magic Hour
+// ================================================
+// Magic Hour
+// ================================================
+
 function findMagicHourVideoUrl(value, depth = 0) {
   if (!value || depth > 8) return null;
 
@@ -800,8 +973,10 @@ function findMagicHourVideoUrl(value, depth = 0) {
       lower.includes(ext)
     );
 
-    return (value.startsWith("https://") || value.startsWith("http://")) && isVideo
-      ? value : null;
+    return (value.startsWith("https://") ||
+            value.startsWith("http://")) && isVideo
+      ? value
+      : null;
   }
 
   if (Array.isArray(value)) {
@@ -829,7 +1004,6 @@ function findMagicHourVideoUrl(value, depth = 0) {
   return null;
 }
 
-// Magic Hour: فحص الحساب
 async function checkMagicHourAccount(env) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error(
@@ -864,7 +1038,6 @@ async function checkMagicHourAccount(env) {
   };
 }
 
-// Magic Hour: تقدير التكلفة
 async function estimateMagicHourVideo(env) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error("MAGIC_HOUR_API_KEY غير موجود");
@@ -909,6 +1082,7 @@ function getEstimatedCredits(data) {
 
   for (const value of candidates) {
     const number = Number(value);
+
     if (Number.isFinite(number) && number > 0) {
       return number;
     }
@@ -927,7 +1101,6 @@ function isAutoReloadDisabled(value) {
   ].includes(String(value ?? "").trim().toLowerCase());
 }
 
-// Magic Hour: إنشاء الفيديو
 async function createMagicHourVideo(env, prompt, idempotencyKey) {
   if (!env.MAGIC_HOUR_API_KEY) {
     throw new Error("MAGIC_HOUR_API_KEY غير موجود");
@@ -970,7 +1143,6 @@ async function createMagicHourVideo(env, prompt, idempotencyKey) {
   return data;
 }
 
-// Magic Hour: متابعة الفيديو
 async function getMagicHourVideoStatus(env, projectId) {
   const response = await fetch(
     "https://api.magichour.ai/v1/video-projects/" +
